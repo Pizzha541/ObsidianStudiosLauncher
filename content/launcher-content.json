@@ -51,7 +51,9 @@
         "sha256": "b01d008b505cc97585be83c2a49b047d6c9327d1482b5d33c2c5d602454b5f41"
       },
       "access": {
-        "type": "discord_role",
+        "type": "hybrid",
+        "requires_code": true,
+        "methods": ["code", "discord_role"],
         "guild_id": "1515139525624725616",
         "role_id": "1515139525624725618"
       },

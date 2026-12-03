@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, clipboard, webUtils } = require('electron')
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 const SEND_CHANNELS = new Set([
     'apply-appearance-selection',
@@ -47,11 +47,14 @@ const SEND_CHANNELS = new Set([
     'remove-saved-skin',
     'rename-saved-skin',
     'request-diagnostic-report',
+    'request-backend-readiness',
+    'request-social-state',
     'request-server-access',
     'renderer-error',
     'resume-current-download',
     'save-minecraft-defaults',
     'save-minecraft-profile',
+    'social-action',
     'select-local-skin',
     'set-minecraft-cape',
     'set-ram',
@@ -72,6 +75,9 @@ const RECEIVE_CHANNELS = new Set([
     'content-news',
     'content-status',
     'diagnostic-report',
+    'backend-readiness',
+    'social-action-result',
+    'social-state',
     'discord-login-success',
     'download-center-update',
     'game-state',
@@ -99,6 +105,7 @@ const RECEIVE_CHANNELS = new Set([
     'log',
     'lobby-invite-code',
     'minecraft-config-imported',
+    'minecraft-defaults-saved',
     'minecraft-profile',
     'modrinth-install-complete',
     'modrinth-install-error',
@@ -107,8 +114,14 @@ const RECEIVE_CHANNELS = new Set([
     'playtime-stats',
     'premium-login-unavailable',
     'progress',
+    'ram-updated',
     'skin-upload-state',
     'system-info'
+])
+
+const INVOKE_CHANNELS = new Set([
+    'copy-text',
+    'refresh-catalog-now'
 ])
 
 function assertAllowed(channels, channel) {
@@ -127,10 +140,9 @@ contextBridge.exposeInMainWorld('obsidianDesktop', {
         ipcRenderer.on(channel, wrapped)
         return () => ipcRenderer.removeListener(channel, wrapped)
     },
-    clipboard: {
-        writeText(value) {
-            clipboard.writeText(String(value ?? ''))
-        }
+    invoke(channel, payload) {
+        assertAllowed(INVOKE_CHANNELS, channel)
+        return ipcRenderer.invoke(channel, payload)
     },
     getPathForFile(file) {
         return webUtils.getPathForFile(file)

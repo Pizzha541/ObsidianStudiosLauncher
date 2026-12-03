@@ -1,0 +1,2057 @@
+[
+    {
+        "$id": "profiles",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Profiles",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "user_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "minecraft_uuid",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "minecraft_name",
+                "type": "varchar",
+                "size": 32,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "skin_url",
+                "type": "string",
+                "format": "url",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "status",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "active",
+                    "suspended",
+                    "deleted"
+                ],
+                "required": false,
+                "array": false,
+                "default": "active"
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "updated_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_profiles_user",
+                "type": "unique",
+                "columns": [
+                    "user_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "uq_profiles_mc_uuid",
+                "type": "unique",
+                "columns": [
+                    "minecraft_uuid"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_profiles_mc_name",
+                "type": "key",
+                "columns": [
+                    "minecraft_name"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_profiles_status",
+                "type": "key",
+                "columns": [
+                    "status"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "identity_links",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Identity Links",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "user_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "provider",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "microsoft",
+                    "discord"
+                ],
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "subject_id",
+                "type": "varchar",
+                "size": 128,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "display_name",
+                "type": "varchar",
+                "size": 128,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "verified",
+                "type": "boolean",
+                "required": false,
+                "array": false,
+                "default": false
+            },
+            {
+                "key": "linked_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_identity_subject",
+                "type": "unique",
+                "columns": [
+                    "provider",
+                    "subject_id"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "uq_identity_user_provider",
+                "type": "unique",
+                "columns": [
+                    "user_id",
+                    "provider"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_identity_user",
+                "type": "key",
+                "columns": [
+                    "user_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "admin_roles",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Admin Roles",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "user_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "discord_user_id",
+                "type": "varchar",
+                "size": 32,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "guild_id",
+                "type": "varchar",
+                "size": 32,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "role_id",
+                "type": "varchar",
+                "size": 32,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "status",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "active",
+                    "revoked",
+                    "pending"
+                ],
+                "required": false,
+                "array": false,
+                "default": "pending"
+            },
+            {
+                "key": "checked_at",
+                "type": "datetime",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "granted_by",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_admin_user",
+                "type": "unique",
+                "columns": [
+                    "user_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_admin_discord",
+                "type": "key",
+                "columns": [
+                    "discord_user_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_admin_status",
+                "type": "key",
+                "columns": [
+                    "status"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "projects",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Projects",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "slug",
+                "type": "varchar",
+                "size": 100,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "name",
+                "type": "varchar",
+                "size": 160,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "summary",
+                "type": "text",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "visibility",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "public",
+                    "private",
+                    "unlisted",
+                    "draft"
+                ],
+                "required": false,
+                "array": false,
+                "default": "draft"
+            },
+            {
+                "key": "status",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "active",
+                    "archived",
+                    "blocked"
+                ],
+                "required": false,
+                "array": false,
+                "default": "active"
+            },
+            {
+                "key": "current_version_id",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "hero_file_id",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "requires_code",
+                "type": "boolean",
+                "required": false,
+                "array": false,
+                "default": false
+            },
+            { "key": "image_url", "type": "text", "required": false, "array": false, "default": null },
+            { "key": "trailer_url", "type": "text", "required": false, "array": false, "default": null },
+            { "key": "featured", "type": "boolean", "required": false, "array": false, "default": false },
+            { "key": "access_type", "type": "string", "format": "enum", "elements": ["public", "discord_role", "code", "hybrid"], "required": false, "array": false, "default": "public" },
+            { "key": "discord_guild_id", "type": "varchar", "size": 36, "required": false, "array": false, "default": null },
+            { "key": "discord_role_id", "type": "varchar", "size": 36, "required": false, "array": false, "default": null },
+            {
+                "key": "created_by",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "updated_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_projects_slug",
+                "type": "unique",
+                "columns": [
+                    "slug"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_projects_catalog",
+                "type": "key",
+                "columns": [
+                    "visibility",
+                    "status",
+                    "updated_at"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC",
+                    "DESC"
+                ]
+            },
+            {
+                "key": "idx_projects_owner",
+                "type": "key",
+                "columns": [
+                    "created_by"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "project_versions",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Project Versions",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "project_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "version",
+                "type": "varchar",
+                "size": 64,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "minecraft_version",
+                "type": "varchar",
+                "size": 32,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "loader",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "vanilla",
+                    "forge",
+                    "neoforge",
+                    "fabric",
+                    "quilt"
+                ],
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "loader_version",
+                "type": "varchar",
+                "size": 64,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "changelog",
+                "type": "mediumtext",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "manifest_file_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "archive_file_id",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "archive_format",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "zip",
+                    "mrpack",
+                    "manifest"
+                ],
+                "required": false,
+                "array": false,
+                "default": "manifest"
+            },
+            { "key": "manifest_url", "type": "text", "required": false, "array": false, "default": null },
+            { "key": "archive_url", "type": "text", "required": false, "array": false, "default": null },
+            {
+                "key": "status",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "draft",
+                    "published",
+                    "revoked"
+                ],
+                "required": false,
+                "array": false,
+                "default": "draft"
+            },
+            {
+                "key": "published_at",
+                "type": "datetime",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "created_by",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_project_version",
+                "type": "unique",
+                "columns": [
+                    "project_id",
+                    "version"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_versions_status",
+                "type": "key",
+                "columns": [
+                    "project_id",
+                    "status",
+                    "created_at"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC",
+                    "DESC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "project_files",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Project Files",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "version_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "path",
+                "type": "text",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "path_hash",
+                "type": "varchar",
+                "size": 64,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "kind",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "mod",
+                    "config",
+                    "shader",
+                    "resourcepack",
+                    "datapack",
+                    "script",
+                    "library",
+                    "other"
+                ],
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "sha256",
+                "type": "varchar",
+                "size": 64,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "size",
+                "type": "bigint",
+                "required": true,
+                "array": false,
+                "min": 0
+            },
+            {
+                "key": "storage_file_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            { "key": "download_url", "type": "text", "required": false, "array": false, "default": null },
+            {
+                "key": "client_policy",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "replace",
+                    "preserve",
+                    "delete"
+                ],
+                "required": false,
+                "array": false,
+                "default": "replace"
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_version_path",
+                "type": "unique",
+                "columns": [
+                    "version_id",
+                    "path_hash"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_files_version",
+                "type": "key",
+                "columns": [
+                    "version_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_files_hash",
+                "type": "key",
+                "columns": [
+                    "sha256"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "access_codes",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Access Codes",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "project_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "code_hash",
+                "type": "varchar",
+                "size": 64,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "code_salt",
+                "type": "varchar",
+                "size": 64,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "label",
+                "type": "varchar",
+                "size": 100,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "status",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "active",
+                    "revoked",
+                    "expired"
+                ],
+                "required": false,
+                "array": false,
+                "default": "active"
+            },
+            {
+                "key": "max_uses",
+                "type": "integer",
+                "required": false,
+                "array": false,
+                "min": 0,
+                "default": null
+            },
+            {
+                "key": "use_count",
+                "type": "integer",
+                "required": false,
+                "array": false,
+                "min": 0,
+                "default": 0
+            },
+            {
+                "key": "expires_at",
+                "type": "datetime",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "created_by",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_access_code_hash",
+                "type": "unique",
+                "columns": [
+                    "project_id",
+                    "code_hash"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_access_status",
+                "type": "key",
+                "columns": [
+                    "project_id",
+                    "status",
+                    "expires_at"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC",
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "entitlements",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Entitlements",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "user_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "project_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "source",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "code",
+                    "admin",
+                    "discord_role",
+                    "invite"
+                ],
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "source_id",
+                "type": "varchar",
+                "size": 64,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "status",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "active",
+                    "revoked",
+                    "expired"
+                ],
+                "required": false,
+                "array": false,
+                "default": "active"
+            },
+            {
+                "key": "expires_at",
+                "type": "datetime",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "granted_by",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "revoked_at",
+                "type": "datetime",
+                "required": false,
+                "array": false,
+                "default": null
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_entitlement",
+                "type": "unique",
+                "columns": [
+                    "user_id",
+                    "project_id"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_entitlement_user",
+                "type": "key",
+                "columns": [
+                    "user_id",
+                    "status"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_entitlement_project",
+                "type": "key",
+                "columns": [
+                    "project_id",
+                    "status"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "news",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "News",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "slug",
+                "type": "varchar",
+                "size": 120,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "title",
+                "type": "varchar",
+                "size": 200,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "excerpt",
+                "type": "text",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "body",
+                "type": "mediumtext",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "category",
+                "type": "varchar",
+                "size": 64,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "image_file_id",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            { "key": "image_url", "type": "text", "required": false, "array": false, "default": null },
+            { "key": "project_slug", "type": "varchar", "size": 100, "required": false, "array": false, "default": null },
+            { "key": "version", "type": "varchar", "size": 64, "required": false, "array": false, "default": null },
+            { "key": "featured", "type": "boolean", "required": false, "array": false, "default": false },
+            { "key": "priority", "type": "integer", "required": false, "array": false, "min": 0, "default": 0 },
+            { "key": "action_json", "type": "text", "required": false, "array": false, "default": null },
+            { "key": "tags_json", "type": "text", "required": false, "array": false, "default": null },
+            {
+                "key": "status",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "draft",
+                    "scheduled",
+                    "published",
+                    "archived"
+                ],
+                "required": false,
+                "array": false,
+                "default": "draft"
+            },
+            {
+                "key": "publish_at",
+                "type": "datetime",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "author_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "updated_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_news_slug",
+                "type": "unique",
+                "columns": [
+                    "slug"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_news_feed",
+                "type": "key",
+                "columns": [
+                    "status",
+                    "publish_at"
+                ],
+                "orders": [
+                    "ASC",
+                    "DESC"
+                ]
+            },
+            {
+                "key": "idx_news_category",
+                "type": "key",
+                "columns": [
+                    "category"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "friend_requests",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Friend Requests",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "sender_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "receiver_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "status",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "pending",
+                    "accepted",
+                    "declined",
+                    "cancelled"
+                ],
+                "required": false,
+                "array": false,
+                "default": "pending"
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "resolved_at",
+                "type": "datetime",
+                "required": false,
+                "array": false,
+                "default": null
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_friend_request",
+                "type": "unique",
+                "columns": [
+                    "sender_id",
+                    "receiver_id"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_requests_receiver",
+                "type": "key",
+                "columns": [
+                    "receiver_id",
+                    "status",
+                    "created_at"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC",
+                    "DESC"
+                ]
+            },
+            {
+                "key": "idx_requests_sender",
+                "type": "key",
+                "columns": [
+                    "sender_id",
+                    "status"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "friendships",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Friendships",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "user_low_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "user_high_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_friendship_pair",
+                "type": "unique",
+                "columns": [
+                    "user_low_id",
+                    "user_high_id"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_friendships_low",
+                "type": "key",
+                "columns": [
+                    "user_low_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_friendships_high",
+                "type": "key",
+                "columns": [
+                    "user_high_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "blocks",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Blocks",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "blocker_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "blocked_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_block_pair",
+                "type": "unique",
+                "columns": [
+                    "blocker_id",
+                    "blocked_id"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_blocks_blocked",
+                "type": "key",
+                "columns": [
+                    "blocked_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "conversations",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Conversations",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "kind",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "direct",
+                    "group",
+                    "project"
+                ],
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "title",
+                "type": "varchar",
+                "size": 120,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "project_id",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "created_by",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "updated_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "idx_conversations_project",
+                "type": "key",
+                "columns": [
+                    "project_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_conversations_updated",
+                "type": "key",
+                "columns": [
+                    "updated_at"
+                ],
+                "orders": [
+                    "DESC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "conversation_members",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Conversation Members",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "conversation_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "user_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "role",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "owner",
+                    "moderator",
+                    "member"
+                ],
+                "required": false,
+                "array": false,
+                "default": "member"
+            },
+            {
+                "key": "joined_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "last_read_at",
+                "type": "datetime",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "muted",
+                "type": "boolean",
+                "required": false,
+                "array": false,
+                "default": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_conversation_member",
+                "type": "unique",
+                "columns": [
+                    "conversation_id",
+                    "user_id"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_members_user",
+                "type": "key",
+                "columns": [
+                    "user_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "messages",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Messages",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "conversation_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "sender_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "content",
+                "type": "text",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "attachment_ids",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": true
+            },
+            {
+                "key": "status",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "sent",
+                    "edited",
+                    "deleted",
+                    "moderated"
+                ],
+                "required": false,
+                "array": false,
+                "default": "sent"
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "edited_at",
+                "type": "datetime",
+                "required": false,
+                "array": false,
+                "default": null
+            }
+        ],
+        "indexes": [
+            {
+                "key": "idx_messages_timeline",
+                "type": "key",
+                "columns": [
+                    "conversation_id",
+                    "created_at"
+                ],
+                "orders": [
+                    "ASC",
+                    "DESC"
+                ]
+            },
+            {
+                "key": "idx_messages_sender",
+                "type": "key",
+                "columns": [
+                    "sender_id",
+                    "created_at"
+                ],
+                "orders": [
+                    "ASC",
+                    "DESC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "presence",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Presence",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "user_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "state",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "online",
+                    "away",
+                    "busy",
+                    "offline"
+                ],
+                "required": false,
+                "array": false,
+                "default": "offline"
+            },
+            {
+                "key": "activity",
+                "type": "varchar",
+                "size": 120,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "project_id",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "invisible",
+                "type": "boolean",
+                "required": false,
+                "array": false,
+                "default": false
+            },
+            {
+                "key": "heartbeat_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "expires_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_presence_user",
+                "type": "unique",
+                "columns": [
+                    "user_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_presence_expiry",
+                "type": "key",
+                "columns": [
+                    "expires_at"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_presence_project",
+                "type": "key",
+                "columns": [
+                    "project_id",
+                    "state"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "reports",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Reports",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "reporter_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "target_type",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "user",
+                    "message",
+                    "project",
+                    "news"
+                ],
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "target_id",
+                "type": "varchar",
+                "size": 36,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "reason",
+                "type": "varchar",
+                "size": 100,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "details",
+                "type": "text",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "status",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "open",
+                    "reviewing",
+                    "resolved",
+                    "dismissed"
+                ],
+                "required": false,
+                "array": false,
+                "default": "open"
+            },
+            {
+                "key": "assigned_to",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "resolved_at",
+                "type": "datetime",
+                "required": false,
+                "array": false,
+                "default": null
+            }
+        ],
+        "indexes": [
+            {
+                "key": "idx_reports_queue",
+                "type": "key",
+                "columns": [
+                    "status",
+                    "created_at"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_reports_target",
+                "type": "key",
+                "columns": [
+                    "target_type",
+                    "target_id"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_reports_reporter",
+                "type": "key",
+                "columns": [
+                    "reporter_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "rate_limits",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Rate Limits",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "subject_hash",
+                "type": "varchar",
+                "size": 64,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "action",
+                "type": "varchar",
+                "size": 64,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "window_start",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "count",
+                "type": "integer",
+                "required": false,
+                "array": false,
+                "min": 0,
+                "default": 0
+            },
+            {
+                "key": "expires_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "uq_rate_window",
+                "type": "unique",
+                "columns": [
+                    "subject_hash",
+                    "action",
+                    "window_start"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_rate_expiry",
+                "type": "key",
+                "columns": [
+                    "expires_at"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "audit_events",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Audit Events",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "actor_id",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "action",
+                "type": "varchar",
+                "size": 100,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "resource_type",
+                "type": "varchar",
+                "size": 64,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "resource_id",
+                "type": "varchar",
+                "size": 64,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "request_id",
+                "type": "varchar",
+                "size": 64,
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "metadata_json",
+                "type": "longtext",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "idx_audit_actor",
+                "type": "key",
+                "columns": [
+                    "actor_id",
+                    "created_at"
+                ],
+                "orders": [
+                    "ASC",
+                    "DESC"
+                ]
+            },
+            {
+                "key": "idx_audit_resource",
+                "type": "key",
+                "columns": [
+                    "resource_type",
+                    "resource_id",
+                    "created_at"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC",
+                    "DESC"
+                ]
+            },
+            {
+                "key": "idx_audit_request",
+                "type": "key",
+                "columns": [
+                    "request_id"
+                ],
+                "orders": [
+                    "ASC"
+                ]
+            }
+        ]
+    },
+    {
+        "$id": "publication_jobs",
+        "$permissions": [],
+        "databaseId": "6b074352001f3578e103",
+        "name": "Publication Jobs",
+        "enabled": true,
+        "rowSecurity": true,
+        "columns": [
+            {
+                "key": "kind",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "project_publish",
+                    "news_publish",
+                    "manifest_build",
+                    "cleanup"
+                ],
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "resource_id",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "status",
+                "type": "string",
+                "format": "enum",
+                "elements": [
+                    "queued",
+                    "running",
+                    "completed",
+                    "failed",
+                    "cancelled"
+                ],
+                "required": false,
+                "array": false,
+                "default": "queued"
+            },
+            {
+                "key": "attempts",
+                "type": "integer",
+                "required": false,
+                "array": false,
+                "min": 0,
+                "default": 0
+            },
+            {
+                "key": "run_after",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "locked_until",
+                "type": "datetime",
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "error_code",
+                "type": "varchar",
+                "size": 100,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "created_by",
+                "type": "varchar",
+                "size": 36,
+                "required": false,
+                "array": false,
+                "default": null
+            },
+            {
+                "key": "created_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            },
+            {
+                "key": "updated_at",
+                "type": "datetime",
+                "required": true,
+                "array": false
+            }
+        ],
+        "indexes": [
+            {
+                "key": "idx_jobs_queue",
+                "type": "key",
+                "columns": [
+                    "status",
+                    "run_after"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            },
+            {
+                "key": "idx_jobs_resource",
+                "type": "key",
+                "columns": [
+                    "kind",
+                    "resource_id"
+                ],
+                "orders": [
+                    "ASC",
+                    "ASC"
+                ]
+            }
+        ]
+    }
+]

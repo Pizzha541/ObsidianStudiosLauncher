@@ -1,15 +1,23 @@
 {
   "name": "obsidian-launcher",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Launcher de Obsidian Studios",
   "productName": "Obsidian Studios Launcher",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "check": "node --check main.js && node --check preload.js && node --check src/renderer.js",
+    "check": "node --check main.js && node --check preload.js && node --check src/renderer.js && node --check src/main/manifest-v2.js && node --check src/main/modpack-admin.js && node --check src/main/minecraft-options.js && node --check src/main/backend-config.js && node --check src/main/social-contract.js && node --check src/main/admin-contract.js && node --check src/main/hardware-info.js && node --check scripts/manifest-v2-test.js && node --check scripts/modpack-admin-test.js && node --check scripts/minecraft-options-test.js && node --check scripts/catalog-migration-plan.js && node --check scripts/appwrite-catalog-migrate.js && node --check scripts/appwrite-admin-integration.js && node --check scripts/appwrite-contract-test.js && node --check scripts/social-contract-test.js && node --check scripts/hardware-info-test.js && npm --prefix functions/obsidian-api run check && npm --prefix functions/obsidian-jobs run check",
     "test:smoke": "node scripts/smoke-test.js",
     "test:visual": "electron scripts/ui-visual-test.js",
+    "test:appwrite": "node scripts/appwrite-contract-test.js",
+    "test:functions": "npm --prefix functions/obsidian-api test && npm --prefix functions/obsidian-jobs test",
+    "test:appwrite-admin": "node scripts/appwrite-admin-integration.js",
+    "test:manifest": "node scripts/manifest-v2-test.js",
+    "test:modpack-admin": "node scripts/modpack-admin-test.js",
+    "test:minecraft-options": "node scripts/minecraft-options-test.js",
+    "test:social": "node scripts/social-contract-test.js",
+    "test:hardware": "node scripts/hardware-info-test.js",
     "audit:prod": "npm audit --omit=dev",
     "content:validate": "node scripts/content-tool.js validate",
     "content:hash": "node scripts/content-tool.js hash",
@@ -42,6 +50,7 @@
       "src/**/*",
       "data/**/*",
       "content/**/*",
+      "appwrite/*.json",
       "intro.mp4",
       "intro2.mp4",
       "56x56-Logo.png",
@@ -98,8 +107,12 @@
   },
   "overrides": {
     "fflate": "$fflate",
+    "request": "npm:@cypress/request@4.0.1",
+    "uuid": "11.1.1",
     "minecraft-launcher-core": {
-      "adm-zip": "0.6.1"
+      "adm-zip": "0.6.1",
+      "request": "npm:@cypress/request@4.0.1",
+      "uuid": "11.1.1"
     }
   }
 }

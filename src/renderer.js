@@ -1,11 +1,11 @@
 const desktop = window.obsidianDesktop
 if (!desktop) throw new Error('No se pudo cargar el puente seguro del launcher.')
 
-const clipboard = desktop.clipboard
 const webUtils = { getPathForFile: (file) => desktop.getPathForFile(file) }
 const ipcRenderer = {
     send: (channel, payload) => desktop.send(channel, payload),
-    on: (channel, listener) => desktop.on(channel, (...args) => listener(null, ...args))
+    on: (channel, listener) => desktop.on(channel, (...args) => listener(null, ...args)),
+    invoke: (channel, payload) => desktop.invoke(channel, payload)
 }
 
 let targetServerId = null
@@ -114,6 +114,20 @@ const launcherCurrentVersion = document.getElementById('launcher-current-version
 const launcherVersionState = document.getElementById('launcher-version-state')
 const toastStack = document.getElementById('toast-stack')
 const diagnosticGrid = document.getElementById('diagnostic-grid')
+const backendReadinessGrid = document.getElementById('backend-readiness-grid')
+const backendReadinessBadge = document.getElementById('backend-readiness-badge')
+const backendReadinessTitle = document.getElementById('backend-readiness-title')
+const backendReadinessCopy = document.getElementById('backend-readiness-copy')
+const backendReadinessUpdated = document.getElementById('backend-readiness-updated')
+const diagnosticSummary = document.getElementById('diagnostic-summary')
+const socialHub = document.getElementById('social-hub')
+const socialStatus = document.getElementById('social-status')
+const socialNotificationCount = document.getElementById('social-notification-count')
+const socialNavCount = document.getElementById('social-nav-count')
+const socialList = document.getElementById('social-list')
+const socialDetail = document.getElementById('social-detail')
+const socialSearchInput = document.getElementById('social-search-input')
+const socialPresenceSelect = document.getElementById('social-presence-select')
 const downloadCenterModal = document.getElementById('download-center-modal')
 const downloadMini = document.getElementById('download-mini')
 const downloadTitle = document.getElementById('download-title')
@@ -135,7 +149,6 @@ const discordServiceStatus = document.getElementById('discord-service-status')
 const catalogFilterDrawer = document.getElementById('catalog-filter-drawer')
 const catalogFilterToggle = document.getElementById('catalog-filter-toggle')
 const catalogFilterCount = document.getElementById('catalog-filter-count')
-const onboardingModal = document.getElementById('onboarding-modal')
 const accountLanguageList = document.getElementById('account-language-list')
 const microsoftSyncStatus = document.getElementById('microsoft-sync-status')
 const localGrid = document.getElementById('local-grid')
@@ -191,6 +204,10 @@ let appearanceSelection = null
 let lastDiscordUser = null
 let lastDiagnosticReport = ''
 let lastDownloadState = null
+let socialState = { available: false, reason: 'backend_disabled', friends: [], incomingRequests: [], outgoingRequests: [], blockedUsers: [], notifications: [], conversations: [], capabilities: {} }
+let activeSocialView = 'friends'
+let socialRequestSequence = 0
+let selectedSocialTarget = ''
 
 const translations = {
     es: {
@@ -374,13 +391,7 @@ const translations = {
         'settings.controlSettings': 'Control Settings',
         'settings.soundSettings': 'Sound Settings',
         'settings.saveMinecraftDefaults': 'Guardar ajustes',
-        'settings.resetMinecraftDefaults': 'Restablecer',
-        'onboarding.title': 'Configura tu launcher',
-        'onboarding.copy': 'Elige tu idioma e inicia sesion con Microsoft o Discord para desbloquear instancias privadas.',
-        'onboarding.microsoft': 'Iniciar con Microsoft',
-        'onboarding.discord': 'Vincular Discord',
-        'onboarding.bugs': 'Reporta cualquier bug en nuestro Discord',
-        'onboarding.continue': 'Continuar'
+        'settings.resetMinecraftDefaults': 'Restablecer'
     },
     en: {
         'app.title': 'Obsidian Studios Launcher',
@@ -563,13 +574,7 @@ const translations = {
         'settings.controlSettings': 'Control Settings',
         'settings.soundSettings': 'Sound Settings',
         'settings.saveMinecraftDefaults': 'Save settings',
-        'settings.resetMinecraftDefaults': 'Reset',
-        'onboarding.title': 'Set up your launcher',
-        'onboarding.copy': 'Choose your language and sign in with Microsoft or Discord to unlock private instances.',
-        'onboarding.microsoft': 'Sign in with Microsoft',
-        'onboarding.discord': 'Link Discord',
-        'onboarding.bugs': 'Report bugs in our Discord',
-        'onboarding.continue': 'Continue'
+        'settings.resetMinecraftDefaults': 'Reset'
     }
 }
 
@@ -655,7 +660,6 @@ window.saveMinecraftDefaultSettings = function() {
     minecraftDefaults = readMinecraftDefaultInputs()
     localStorage.setItem('obsidian.minecraftDefaults', JSON.stringify(minecraftDefaults))
     ipcRenderer.send('save-minecraft-defaults', minecraftDefaults)
-    showToast(currentLanguage === 'en' ? 'Minecraft defaults saved.' : 'Ajustes de Minecraft guardados.')
 }
 window.resetMinecraftDefaultSettings = function() {
     minecraftDefaults = { ...DEFAULT_MINECRAFT_DEFAULTS }
@@ -729,39 +733,9 @@ function renderAccountLanguageOptions() {
     }).join('')
 }
 
-function initOnboarding() {
-    applyLanguage(currentLanguage)
-    if (!onboardingModal) return
-    if (localStorage.getItem('obsidian.onboardingDone') === 'true') return
-    setTimeout(() => {
-        onboardingModal.classList.add('open')
-        onboardingModal.setAttribute('aria-hidden', 'false')
-    }, 420)
-}
-
 window.setLanguage = function(language) {
     applyLanguage(language)
     showToast(language === 'en' ? 'Language set to English.' : 'Idioma cambiado a Espanol.')
-}
-
-window.finishOnboarding = function() {
-    localStorage.setItem('obsidian.onboardingDone', 'true')
-    onboardingModal?.classList.remove('open')
-    onboardingModal?.setAttribute('aria-hidden', 'true')
-}
-
-window.startMicrosoftFromOnboarding = function() {
-    window.loginMinecraftPremium()
-    window.finishOnboarding()
-}
-
-window.startDiscordFromOnboarding = function() {
-    window.loginDiscord()
-    window.finishOnboarding()
-}
-
-window.openBugDiscord = function() {
-    ipcRenderer.send('open-external-url', BUG_DISCORD_URL)
 }
 
 function shouldToastImportantLine(line) {
@@ -938,6 +912,34 @@ function showToast(message, type = 'info') {
     }, type === 'error' ? 5200 : 2800)
 }
 
+async function copyTextSafely(value, options = {}) {
+    const text = String(value || '')
+    const button = options.button || null
+    const originalLabel = button?.textContent || ''
+    try {
+        const result = await ipcRenderer.invoke('copy-text', { text })
+        if (!result?.ok) throw new Error(result?.error || 'Windows rechazó el portapapeles.')
+        if (button) {
+            button.dataset.copyState = 'success'
+            button.textContent = options.successLabel || 'Copiado'
+        }
+        showToast(options.successMessage || 'Información copiada al portapapeles.', 'success')
+        return true
+    } catch (error) {
+        if (button) {
+            button.dataset.copyState = 'error'
+            button.textContent = 'Error al copiar'
+        }
+        showToast(error?.message || 'No se pudo copiar al portapapeles.', 'error')
+        return false
+    } finally {
+        if (button) setTimeout(() => {
+            button.dataset.copyState = ''
+            button.textContent = originalLabel
+        }, 1600)
+    }
+}
+
 function getProjectStatus(project = {}, state = {}) {
     const rawStatus = String(project.status || '').toLowerCase()
     if (project.maintenance || rawStatus === 'maintenance' || rawStatus === 'mantenimiento' || rawStatus === 'disabled') {
@@ -978,7 +980,7 @@ function formatLoader(project) {
 }
 
 function isRestricted(project) {
-    return Boolean(project?.codigo_acceso || project?.discord_role_id)
+    return Boolean(project?.requires_code || project?.codigo_acceso || project?.discord_role_id)
 }
 
 function cleanImageUrl(value) {
@@ -1537,7 +1539,7 @@ function renderProjectPreview(project) {
 }
 
 function renderAccessOptions(project) {
-    const hasCode = Boolean(project?.codigo_acceso)
+    const hasCode = Boolean(project?.requires_code || project?.codigo_acceso)
     const hasRole = Boolean(project?.discord_role_id)
     if (accessCodeBox) accessCodeBox.hidden = !hasCode
     if (accessRoleButton) accessRoleButton.hidden = !hasRole
@@ -2218,20 +2220,21 @@ window.shareSelectedToLobby = function() {
     window.shareProjectToLobby(selectedProject.id)
 }
 
-window.copyLobbyCode = function() { clipboard.writeText(lobbyState.code); showToast('Codigo de lobby copiado.') }
-window.copyLobbyLink = function() {
-    clipboard.writeText('obsidian://lobby/' + encodeURIComponent(lobbyState.code))
-    showToast('Link de lobby copiado. Funciona en equipos con el launcher instalado.', 'success')
-}
+window.copyLobbyCode = function() { return copyTextSafely(lobbyState.code, { successMessage: 'Código de lobby copiado.' }) }
+window.copyLobbyLink = function() { return copyTextSafely('obsidian://lobby/' + encodeURIComponent(lobbyState.code), { successMessage: 'Link de lobby copiado. Funciona en equipos con el launcher instalado.' }) }
 window.toggleLobbyReady = function() { lobbyState.ready = !lobbyState.ready; renderLobby() }
 
 window.switchTab = function(tabId) {
-    const requestedTab = ['home', 'news', 'account', 'settings'].includes(tabId) ? tabId : 'home'
+    const requestedTab = ['home', 'news', 'account', 'social', 'settings'].includes(tabId) ? tabId : 'home'
     document.querySelectorAll('.nav-item').forEach((btn) => btn.classList.remove('active'))
     document.querySelectorAll('.tab-view').forEach((view) => view.classList.remove('active'))
     document.getElementById(`tab-${requestedTab}`)?.classList.add('active')
     document.getElementById(`view-${requestedTab}`)?.classList.add('active')
-    if (requestedTab === 'settings') ipcRenderer.send('request-diagnostic-report')
+    if (requestedTab === 'settings') {
+        ipcRenderer.send('request-diagnostic-report')
+        ipcRenderer.send('request-backend-readiness')
+    }
+    if (requestedTab === 'social') ipcRenderer.send('request-social-state')
 }
 window.openSupport = function() { ipcRenderer.send('open-external-url', SUPPORT_URL) }
 window.openCommunityDiscord = function() { ipcRenderer.send('open-external-url', BUG_DISCORD_URL) }
@@ -2348,10 +2351,10 @@ function openLogPanel() {
 }
 window.copyLogContent = async function() {
     const content = logHistory.join('\n')
-    try { if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(content); else clipboard.writeText(content) } catch (err) { clipboard.writeText(content) }
-    copyLogBtn.innerText = 'Copiado'
-    showToast(currentLanguage === 'en' ? 'Console copied.' : 'Consola copiada.')
-    setTimeout(() => { copyLogBtn.innerText = 'Copiar' }, 1200)
+    await copyTextSafely(content, {
+        button: copyLogBtn,
+        successMessage: currentLanguage === 'en' ? 'Console copied.' : 'Consola copiada.'
+    })
 }
 window.clearLogContent = function() {
     logHistory.splice(0, logHistory.length, 'Consola limpiada.')
@@ -2366,7 +2369,23 @@ window.searchLogContent = function(value) {
 }
 window.updateSkinAnimation = function(mode) { localStorage.setItem('obsidian.skinAnimation', mode); if (skinViewer) skinViewer.animation = createSkinAnimation(mode) }
 window.enviarCodigo = function() { if (!targetServerId) return; openLogPanel(); requestProjectAccess(targetServerId, document.getElementById('code-input').value) }
-window.refreshCatalog = function() { openLogPanel(); setLaunchStatus('Actualizando catalogo'); ipcRenderer.send('refresh-catalog') }
+window.refreshCatalog = async function(options = {}) {
+    const button = document.getElementById('catalog-refresh-button')
+    if (button?.disabled) return null
+    if (!options.quiet) setLaunchStatus('Actualizando catálogo', 'checking')
+    if (button) { button.disabled = true; button.classList.add('is-loading') }
+    try {
+        const result = await ipcRenderer.invoke('refresh-catalog-now')
+        if (!result?.ok) throw new Error('Appwrite no respondió y no existe una caché verificada disponible.')
+        if (!options.quiet) showToast(`Catálogo actualizado: ${Number(result.projects || 0)} proyectos y ${Number(result.news || 0)} noticias.`, 'success')
+        return result
+    } catch (error) {
+        showToast(error.message || 'No se pudo actualizar el catálogo.', 'error')
+        return null
+    } finally {
+        if (button) { button.disabled = false; button.classList.remove('is-loading') }
+    }
+}
 
 function formatDownloadBytes(bytes = 0) {
     const value = Number(bytes) || 0
@@ -2380,6 +2399,11 @@ function renderDiagnosticReport(data = {}) {
     lastDiagnosticReport = data.report || ''
     if (!diagnosticGrid) return
     const rows = Array.isArray(data.rows) ? data.rows : []
+    if (diagnosticSummary) {
+        const ok = rows.filter((row) => row.state === 'ok').length
+        const attention = rows.length - ok
+        diagnosticSummary.innerHTML = '<span><b>' + ok + '</b> correctas</span><span data-state="' + (attention ? 'warn' : 'ok') + '"><b>' + attention + '</b> por revisar</span><small>' + (data.hardware ? 'Equipo y servicios listos para copiar' : 'Recopilando especificaciones...') + '</small>'
+    }
     diagnosticGrid.innerHTML = rows.length
         ? rows.map((row) => {
             const state = row.state === 'ok' ? 'ok' : row.state === 'error' ? 'error' : 'warn'
@@ -2389,13 +2413,812 @@ function renderDiagnosticReport(data = {}) {
         : '<div class="diagnostic-empty">No hay diagnostico disponible.</div>'
 }
 
-window.copyDiagnosticReport = function() {
+function renderBackendReadiness(data = {}) {
+    const state = ['online', 'offline', 'error'].includes(data.state) ? data.state : 'error'
+    const badgeLabels = { online: 'Conectado', offline: 'Sin conexión', error: 'Revisar' }
+    if (backendReadinessBadge) {
+        backendReadinessBadge.dataset.state = state
+        const label = backendReadinessBadge.querySelector('b')
+        if (label) label.innerText = badgeLabels[state]
+    }
+    if (backendReadinessTitle) backendReadinessTitle.innerText = data.title || 'Estado no disponible'
+    if (backendReadinessCopy) backendReadinessCopy.innerText = data.description || 'No se realizó ninguna conexión remota.'
+    if (backendReadinessUpdated) {
+        const date = new Date(data.checked_at || '')
+        backendReadinessUpdated.innerText = Number.isNaN(date.getTime())
+            ? 'Última comprobación: no disponible'
+            : 'Última comprobación: ' + date.toLocaleString(currentLanguage === 'en' ? 'en-US' : 'es-MX')
+    }
+    if (!backendReadinessGrid) return
+    const rows = Array.isArray(data.rows) ? data.rows : []
+    backendReadinessGrid.innerHTML = rows.length
+        ? rows.map((row) => {
+            const rowState = row.state === 'ok' ? 'ok' : row.state === 'error' ? 'error' : 'warn'
+            const icon = rowState === 'ok' ? '✓' : rowState === 'error' ? '×' : '!'
+            return '<div class="backend-readiness-row" data-state="' + rowState + '"><i aria-hidden="true">' + icon + '</i><span><strong>' + escapeHtml(row.key) + '</strong><small>' + escapeHtml(row.value) + '</small></span></div>'
+        }).join('')
+        : '<div class="diagnostic-empty">No hay datos de preparación disponibles.</div>'
+}
+
+window.refreshBackendReadiness = function() {
+    if (backendReadinessBadge) {
+        backendReadinessBadge.dataset.state = 'loading'
+        const label = backendReadinessBadge.querySelector('b')
+        if (label) label.innerText = 'Comprobando'
+    }
+    ipcRenderer.send('request-backend-readiness')
+}
+
+window.copyDiagnosticReport = async function() {
     if (!lastDiagnosticReport) ipcRenderer.send('request-diagnostic-report')
-    setTimeout(() => {
-        if (!lastDiagnosticReport) return showToast('El diagnostico aun se esta generando.', 'info')
-        clipboard.writeText(lastDiagnosticReport)
-        showToast('Informe de diagnostico copiado.', 'success')
-    }, 80)
+    const started = Date.now()
+    while (!lastDiagnosticReport && Date.now() - started < 2500) await new Promise((resolve) => setTimeout(resolve, 50))
+    if (!lastDiagnosticReport) return showToast('El diagnóstico aún se está generando.', 'info')
+    const button = document.getElementById('copy-diagnostic-button')
+    return copyTextSafely(lastDiagnosticReport, {
+        button,
+        successLabel: 'Informe copiado',
+        successMessage: 'Informe de soporte y especificaciones copiado.'
+    })
+}
+
+window.toggleSupportPanel = function(panel) {
+    const card = panel === 'backend'
+        ? document.querySelector('.backend-readiness-card')
+        : document.querySelector('.diagnostic-card')
+    const button = document.getElementById(panel === 'backend' ? 'toggle-backend-details' : 'toggle-diagnostic-details')
+    if (!card) return
+    const expanded = card.classList.toggle('expanded')
+    button?.setAttribute('aria-expanded', String(expanded))
+    if (button) button.textContent = expanded ? 'Ocultar detalles' : 'Ver detalles'
+}
+
+function socialInitials(name) {
+    return String(name || '?').split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
+}
+
+function socialProfileName(item = {}) {
+    const profile = item.user || item.peer || item
+    return profile.minecraftName || profile.minecraft_name || profile.name || profile.username || 'Jugador'
+}
+
+function socialItemId(item = {}) {
+    const value = String(item.id || item.userId || item.user_id || '')
+    return /^[a-zA-Z0-9._-]{1,64}$/.test(value) ? value : ''
+}
+
+function socialEmpty(title, copy) {
+    return '<div class="social-empty"><i aria-hidden="true">◇</i><strong>' + escapeHtml(title) + '</strong><span>' + escapeHtml(copy) + '</span></div>'
+}
+
+function socialAvatar(profile = {}, name = 'Jugador', size = '') {
+    const skinUrl = String(profile.skinUrl || profile.skin_url || '')
+    const safeSkin = /^https:\/\//i.test(skinUrl) ? skinUrl : ''
+    const presence = ['online', 'away', 'busy', 'playing'].includes(profile.presence) ? profile.presence : 'offline'
+    return '<div class="social-avatar' + (size ? ' ' + size : '') + '"><b>' + escapeHtml(socialInitials(name)) + '</b>' + (safeSkin ? '<span class="social-skin-head"><img src="' + escapeHtml(safeSkin) + '" alt="" onerror="this.parentElement.hidden=true"></span>' : '') + '<i data-presence="' + presence + '"></i></div>'
+}
+
+function socialUserRow(item = {}, actions = '') {
+    const id = socialItemId(item)
+    const name = socialProfileName(item)
+    const profile = item.user || item.peer || item
+    const presence = ['online', 'away', 'busy', 'playing'].includes(profile.presence) ? profile.presence : 'offline'
+    const activity = profile.activity || (presence === 'playing' ? 'Jugando Minecraft' : presence === 'online' ? 'En línea' : 'Desconectado')
+    return '<article class="social-user-row" data-user-id="' + escapeHtml(id) + '">' + socialAvatar({ ...profile, presence }, name) + '<button class="social-user-main" onclick="selectSocialUser(\'' + escapeHtml(id) + '\')"><strong>' + escapeHtml(name) + '</strong><small>' + escapeHtml(activity) + '</small></button><div class="social-row-actions">' + actions + '</div></article>'
+}
+
+function renderSocialDetail() {
+    if (!socialDetail) return
+    if (activeSocialView === 'messages') {
+        const active = socialState.activeConversation || null
+        const messages = active?.messages || []
+        const ownId = socialState.profile?.id || ''
+        const messageHtml = messages.length ? messages.map((message) => '<article class="social-message ' + (message.sender_id === ownId ? 'mine' : 'theirs') + '"><p>' + escapeHtml(message.content) + '</p><span>' + escapeHtml(message.status || 'sent') + ' · ' + escapeHtml(message.created_at || '') + '</span></article>').join('') : socialEmpty(active ? 'Aún no hay mensajes' : 'Selecciona una conversación', socialState.available ? 'El historial se actualiza al abrir el chat.' : 'Inicia sesión con Minecraft para conectar el chat.')
+        const canSend = Boolean(socialState.capabilities?.chat && active?.conversationId)
+        socialDetail.innerHTML = '<div class="social-chat-shell"><header><div><span>Chat privado</span><strong>' + escapeHtml(active?.title || (active ? 'Conversación activa' : 'Selecciona un amigo')) + '</strong></div><span class="social-encryption-note">Solo amigos</span></header><div class="social-chat-messages">' + messageHtml + '</div><form class="social-compose" onsubmit="sendSocialMessage(event)"><input id="social-message-input" maxlength="2000" placeholder="Escribe un mensaje..." ' + (canSend ? '' : 'disabled') + '><button class="btn-secondary primary" ' + (canSend ? '' : 'disabled') + '>Enviar</button></form></div>'
+        return
+    }
+    const allUsers = [...(socialState.friends || []), ...(socialState.searchResults || []), ...(socialState.blockedUsers || [])]
+    const item = allUsers.find((candidate) => String(candidate.id || candidate.userId || candidate.user_id) === selectedSocialTarget)
+    if (!item) {
+        socialDetail.innerHTML = socialState.available
+            ? '<div class="social-quick-start"><span>Obsidian Social</span><h3>Tu comunidad Minecraft</h3><p>Encuentra jugadores verificados, gestiona solicitudes y abre chats privados solo con tus amigos.</p><div><button class="btn-secondary primary" onclick="setSocialView(\'search\')">Buscar jugadores</button><button class="btn-secondary" onclick="setSocialView(\'requests\')">Ver solicitudes</button></div></div>'
+            : socialEmpty('Social requiere Minecraft', 'Inicia sesión con Microsoft para crear tu perfil verificado y sincronizar tus contactos.')
+        return
+    }
+    const name = socialProfileName(item)
+    socialDetail.innerHTML = '<div class="social-profile-detail"><div class="social-profile-hero">' + socialAvatar(item, name, 'large') + '<div><span>Perfil de Minecraft</span><h3>' + escapeHtml(name) + '</h3><p>' + escapeHtml(item.activity || 'Sin actividad pública') + '</p></div></div><div class="social-profile-actions"><button class="btn-secondary primary" onclick="openSocialConversation(\'' + escapeHtml(selectedSocialTarget) + '\')">Mensaje</button><button class="btn-secondary" onclick="runSocialAction(\'user.block\', \'' + escapeHtml(selectedSocialTarget) + '\')">Bloquear</button></div></div>'
+}
+
+function renderSocialState(data = socialState) {
+    socialState = { ...socialState, ...data, capabilities: { ...(data.capabilities || {}) } }
+    const notices = Array.isArray(socialState.notifications) ? socialState.notifications.length : 0
+    const incoming = Array.isArray(socialState.incomingRequests) ? socialState.incomingRequests.length : 0
+    if (socialNotificationCount) {
+        socialNotificationCount.textContent = String(notices + incoming)
+        socialNotificationCount.hidden = notices + incoming === 0
+    }
+    if (socialNavCount) {
+        socialNavCount.textContent = String(notices + incoming)
+        socialNavCount.hidden = notices + incoming === 0
+    }
+    if (socialStatus) {
+        socialStatus.dataset.state = socialState.available ? 'online' : 'prepared'
+        socialStatus.innerHTML = socialState.available
+            ? '<i></i><span><b>Social conectado</b><small>Presencia y amigos sincronizados</small></span>'
+            : '<i></i><span><b>Social sin conexión</b><small>' + escapeHtml(socialState.reason === 'minecraft_required' ? 'Vincula una cuenta Microsoft verificada' : (socialState.message || 'No se pudo conectar con Appwrite')) + '</small></span>'
+    }
+    if (socialPresenceSelect) {
+        socialPresenceSelect.value = ['online', 'away', 'busy', 'offline'].includes(socialState.presence) ? socialState.presence : 'offline'
+        socialPresenceSelect.disabled = !socialState.capabilities?.presence
+        socialPresenceSelect.title = socialPresenceSelect.disabled ? 'La presencia se habilitará al conectar el backend social.' : ''
+    }
+    document.querySelectorAll('[data-social-view]').forEach((button) => button.classList.toggle('active', button.dataset.socialView === activeSocialView))
+    if (!socialList) return
+    let content = ''
+    if (activeSocialView === 'friends') {
+        const items = socialState.friends || []
+        content = items.length ? items.map((item) => socialUserRow(item, '<button title="Mensaje" onclick="openSocialConversation(\'' + socialItemId(item) + '\')">↗</button>')).join('') : socialEmpty('Aún no hay amigos', socialState.available ? 'Busca perfiles de Minecraft y envía tu primera solicitud.' : 'Conecta una cuenta de Minecraft para sincronizar tus amigos.')
+    } else if (activeSocialView === 'requests') {
+        const incomingItems = (socialState.incomingRequests || []).map((item) => socialUserRow(item, '<button title="Aceptar" onclick="runSocialAction(\'request.accept\', \'' + socialItemId(item) + '\')">✓</button><button title="Rechazar" onclick="runSocialAction(\'request.reject\', \'' + socialItemId(item) + '\')">×</button>'))
+        const outgoingItems = (socialState.outgoingRequests || []).map((item) => socialUserRow(item, '<button title="Cancelar" onclick="runSocialAction(\'request.cancel\', \'' + socialItemId(item) + '\')">×</button>'))
+        content = [...incomingItems, ...outgoingItems].join('') || socialEmpty('Sin solicitudes pendientes', 'Las solicitudes recibidas y enviadas aparecerán aquí.')
+    } else if (activeSocialView === 'search') {
+        const items = socialState.searchResults || []
+        content = items.length ? items.map((item) => socialUserRow(item, '<button title="Enviar solicitud" onclick="runSocialAction(\'request.send\', \'' + socialItemId(item) + '\')">＋</button>')).join('') : socialEmpty('Busca por nombre de Minecraft', 'Escribe al menos 3 caracteres para encontrar perfiles verificados.')
+    } else if (activeSocialView === 'blocked') {
+        const items = socialState.blockedUsers || []
+        content = items.length ? items.map((item) => socialUserRow(item, '<button title="Desbloquear" onclick="runSocialAction(\'user.unblock\', \'' + socialItemId(item) + '\')">↺</button>')).join('') : socialEmpty('No hay usuarios bloqueados', 'Los perfiles bloqueados se administrarán desde este apartado.')
+    } else if (activeSocialView === 'activity') {
+        const items = socialState.notifications || []
+        content = items.length ? items.map((item) => '<article class="social-activity-row"><i>•</i><div><strong>' + escapeHtml(item.title || item.type || 'Actividad social') + '</strong><span>' + escapeHtml(item.message || item.body || '') + '</span><small>' + escapeHtml(item.created_at || '') + '</small></div></article>').join('') : socialEmpty('Sin actividad reciente', 'Las solicitudes, mensajes y novedades sociales aparecerán aquí.')
+    } else {
+        const items = socialState.conversations || []
+        content = items.length ? items.map((item) => '<article class="social-user-row">' + socialAvatar(item.peer || item, socialProfileName(item)) + '<button class="social-user-main" onclick="openExistingSocialConversation(\'' + escapeHtml(item.id || '') + '\')"><strong>' + escapeHtml(socialProfileName(item)) + '</strong><small>' + escapeHtml(item.lastMessage?.content || 'Sin mensajes') + '</small></button><div class="social-row-actions"><button title="Abrir chat" onclick="openExistingSocialConversation(\'' + escapeHtml(item.id || '') + '\')">↗</button></div></article>').join('') : socialEmpty('Sin conversaciones', 'El chat privado está disponible únicamente entre amigos.')
+    }
+    socialList.innerHTML = content
+    renderSocialDetail()
+}
+
+window.setSocialView = function(view) {
+    if (!['friends', 'requests', 'search', 'messages', 'activity', 'blocked'].includes(view)) return
+    activeSocialView = view
+    if (view !== 'messages') selectedSocialTarget = ''
+    renderSocialState(socialState)
+    if (view === 'search') setTimeout(() => socialSearchInput?.focus(), 50)
+}
+
+window.selectSocialUser = function(userId) {
+    selectedSocialTarget = String(userId || '')
+    renderSocialDetail()
+}
+
+window.runSocialAction = function(type, targetId = '', extra = {}) {
+    const requestId = 'social-' + Date.now() + '-' + (++socialRequestSequence)
+    ipcRenderer.send('social-action', { type, targetId, requestId, ...extra })
+    return requestId
+}
+
+window.searchSocialUsers = function(event) {
+    event?.preventDefault()
+    const query = String(socialSearchInput?.value || '').trim()
+    if (query.length < 3) return showToast('Escribe al menos 3 caracteres para buscar.', 'info')
+    window.runSocialAction('users.search', '', { query })
+}
+
+window.updateSocialPresence = function(presence) {
+    window.runSocialAction('presence.update', '', { presence })
+}
+
+window.openSocialConversation = function(userId) {
+    selectedSocialTarget = String(userId || '')
+    activeSocialView = 'messages'
+    socialState.activeConversation = null
+    renderSocialState(socialState)
+    window.runSocialAction('conversation.open', selectedSocialTarget)
+}
+
+window.openExistingSocialConversation = function(conversationId) {
+    const cached = (socialState.conversations || []).find((item) => String(item.id) === String(conversationId))
+    if (!cached?.peer?.id) return showToast('No se pudo identificar al participante.', 'error')
+    window.openSocialConversation(cached.peer.id)
+}
+
+window.sendSocialMessage = function(event) {
+    event?.preventDefault()
+    const input = document.getElementById('social-message-input')
+    const message = String(input?.value || '').trim()
+    if (!message) return
+    const conversationId = socialState.activeConversation?.conversationId
+    if (!conversationId) return showToast('Selecciona una conversación válida.', 'info')
+    window.runSocialAction('message.send', conversationId, { message })
+}
+
+// Código histórico de Obsidian Control conservado únicamente como referencia local.
+// No se registra, muestra ni ejecuta desde el Launcher.
+if (false) {
+function adminEmpty(title, copy = '') {
+    return '<div class="admin-empty"><strong>' + escapeHtml(title) + '</strong>' + (copy ? '<span>' + escapeHtml(copy) + '</span>' : '') + '</div>'
+}
+
+function renderAdminEntry() {
+    if (!adminEntry) return
+    const authorized = adminState.available && adminState.authorized
+    if (adminNavButton) {
+        adminNavButton.hidden = !authorized
+        adminNavButton.setAttribute('aria-hidden', authorized ? 'false' : 'true')
+    }
+    if (adminAccessBadge) {
+        adminAccessBadge.dataset.state = authorized ? 'authorized' : 'locked'
+        adminAccessBadge.textContent = authorized ? 'Autorizado' : 'Bloqueado'
+    }
+    if (adminEntryCopy) {
+        const reasons = {
+            minecraft_required: 'Vincula una cuenta Microsoft/Minecraft verificada.',
+            backend_disabled: 'Backend desactivado: ninguna operación administrativa está disponible.',
+            backend_session_required: 'La sesión segura de Appwrite todavía no está conectada.',
+            forbidden: 'Tu cuenta no tiene un rol administrativo activo.'
+        }
+        adminEntryCopy.textContent = authorized ? 'Rol verificado por el backend. Todas las acciones quedan auditadas.' : (reasons[adminState.reason] || 'Acceso administrativo no disponible.')
+    }
+}
+
+function adminCountsHtml() {
+    const counts = adminState.counts || {}
+    return '<div class="admin-count-grid"><article><span>Usuarios</span><strong>' + Number(counts.users || 0) + '</strong></article><article><span>Instancias</span><strong>' + Number(counts.projects || 0) + '</strong></article><article><span>Versiones</span><strong>' + Number(counts.versions || 0) + '</strong></article><article><span>Privadas</span><strong>' + Number(counts.privateProjects || 0) + '</strong></article><article><span>Reportes</span><strong>' + Number(counts.pendingReports || 0) + '</strong></article><article><span>Códigos activos</span><strong>' + Number(counts.activeCodes || 0) + '</strong></article></div>'
+}
+
+function adminItemTitle(item = {}) {
+    return item.minecraft_name || item.name || item.title || item.label || item.action || item.reason || item.$id || 'Recurso'
+}
+
+function createEmptyAdminProjectDraft() {
+    return { name: '', slug: '', summary: '', imageUrl: '', trailerUrl: '', featured: false, accessType: 'public', minecraftVersion: '', loader: '', loaderVersion: '', version: '1.0.0', visibility: 'draft', status: 'active', requiresCode: false, updatePolicy: 'managed', files: [], previousFiles: [], warnings: [], conflicts: [], detection: null }
+}
+
+function adminDraftSnapshot(draft = adminProjectDraft) {
+    if (!draft) return ''
+    const clean = { ...draft }
+    delete clean.updatedAt
+    return JSON.stringify(clean)
+}
+
+function rememberAdminProjectBaseline() {
+    adminProjectBaseline = adminDraftSnapshot()
+}
+
+function adminProjectHasUnsavedChanges() {
+    captureAdminProjectDraft()
+    return Boolean(adminProjectDraft && adminDraftSnapshot() !== adminProjectBaseline)
+}
+
+function mergeAdminAnalysisFiles(analysis = {}) {
+    if (!adminProjectDraft) return
+    const current = new Map(adminProjectDraft.files.map((file) => [String(file.path || '').replace(/\\/g, '/').normalize('NFC').toLowerCase(), file]))
+    for (const file of (analysis.files || [])) {
+        const key = String(file.path || '').replace(/\\/g, '/').normalize('NFC').toLowerCase()
+        const existing = current.get(key)
+        if (!existing) {
+            adminProjectDraft.files.push(file)
+            current.set(key, file)
+        } else if (existing.sha256 === file.sha256) {
+            adminProjectDraft.warnings.push(`El archivo ${file.path} ya estaba agregado con el mismo SHA-256; no se duplicó.`)
+        } else {
+            adminProjectDraft.conflicts.push(`La ruta ${file.path} ya existe con contenido diferente. Usa Reemplazar para elegir cuál conservar.`)
+        }
+    }
+    adminProjectDraft.warnings.push(...(analysis.warnings || []))
+    adminProjectDraft.conflicts.push(...(analysis.conflicts || []))
+    adminProjectDraft.warnings = [...new Set(adminProjectDraft.warnings)]
+    adminProjectDraft.conflicts = [...new Set(adminProjectDraft.conflicts)]
+}
+
+function adminSlug(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100)
+}
+
+function captureAdminProjectDraft() {
+    if (!adminProjectDraft) return
+    const fields = ['name', 'slug', 'summary', 'imageUrl', 'trailerUrl', 'accessType', 'minecraftVersion', 'loader', 'loaderVersion', 'version', 'visibility', 'status', 'updatePolicy']
+    fields.forEach((name) => {
+        const input = adminEditor?.querySelector('[name="' + name + '"]')
+        if (input) adminProjectDraft[name] = String(input.value || '').trim()
+    })
+    const requiresCode = adminEditor?.querySelector('[name="requiresCode"]')
+    if (requiresCode) adminProjectDraft.requiresCode = Boolean(requiresCode.checked)
+    const featured = adminEditor?.querySelector('[name="featured"]')
+    if (featured) adminProjectDraft.featured = Boolean(featured.checked)
+}
+
+function adminFileCategoryLabel(kind) {
+    return ({ mod: 'Mod', shader: 'Shader', resourcepack: 'Resource pack', datapack: 'Datapack', config: 'Configuración', script: 'Script', other: 'Otro' })[kind] || 'Otro'
+}
+
+function adminProjectStepsHtml() {
+    return '<nav class="admin-wizard-steps">' + [['info','1','Información'],['content','2','Contenido'],['config','3','Configuración'],['review','4','Revisar']].map(([key, number, label]) => '<button type="button" class="' + (adminProjectStep === key ? 'active' : '') + '" onclick="setAdminProjectStep(\'' + key + '\')"><b>' + number + '</b><span>' + label + '</span></button>').join('') + '</nav>'
+}
+
+function renderAdminContentManager() {
+    const files = adminProjectDraft.files || []
+    const query = String(document.getElementById('admin-content-search')?.value || '').toLowerCase()
+    const visible = files.filter((file) => (adminProjectFilter === 'all' || file.kind === adminProjectFilter) && (!query || file.path.toLowerCase().includes(query)))
+    const rows = visible.map((file) => {
+        const index = files.indexOf(file)
+        const metadata = file.metadata ? ' · ' + (file.metadata.name || 'Mod') + (file.metadata.version ? ' ' + file.metadata.version : '') + (file.metadata.loader ? ' · ' + file.metadata.loader : '') : ''
+        return '<article class="admin-file-row"><div><strong>' + escapeHtml(file.name || file.path) + '</strong><span>' + escapeHtml(file.path) + ' · ' + formatDownloadBytes(file.size || 0) + escapeHtml(metadata) + '</span></div><select aria-label="Categoría" onchange="changeAdminDraftFileCategory(' + index + ', this.value)">' + ['mod','config','shader','resourcepack','datapack','script','other'].map((kind) => '<option value="' + kind + '"' + (file.kind === kind ? ' selected' : '') + '>' + adminFileCategoryLabel(kind) + '</option>').join('') + '</select><span class="admin-file-state ' + (file.status === 'ready' ? 'ready' : 'pending') + '">' + (file.status === 'ready' ? 'SHA-256 listo' : 'Pendiente') + '</span><div class="admin-file-actions"><button type="button" class="icon-button" title="Reemplazar archivo" onclick="replaceAdminDraftFile(' + index + ')">↻</button><button type="button" class="icon-button" title="Eliminar del borrador" onclick="removeAdminDraftFile(' + index + ')">×</button></div></article>'
+    }).join('')
+    return '<section class="admin-content-manager"><div class="admin-content-actions"><button type="button" class="btn-secondary primary" onclick="addAdminContentFiles()">+ Añadir archivos</button><button type="button" class="btn-secondary" onclick="importAdminModpack()">Importar .mrpack / .zip</button><input id="admin-content-search" type="search" placeholder="Buscar Sodium, config..." oninput="renderAdminProjectEditor()"></div><div class="admin-filter-row">' + ['all','mod','config','shader','resourcepack','datapack','script','other'].map((kind) => '<button type="button" class="' + (adminProjectFilter === kind ? 'active' : '') + '" onclick="setAdminProjectFilter(\'' + kind + '\')">' + (kind === 'all' ? 'Todo' : adminFileCategoryLabel(kind)) + '</button>').join('') + '</div><div class="admin-file-summary"><strong>' + files.length + ' archivos</strong><span>' + formatDownloadBytes(files.reduce((sum, file) => sum + Number(file.size || 0), 0)) + '</span><span>' + files.filter((file) => file.status !== 'ready').length + ' pendientes</span></div><div class="admin-file-list">' + (rows || adminEmpty('Sin contenido', 'Añade archivos o importa un modpack para analizarlos.')) + '</div></section>'
+}
+
+function renderAdminProjectEditor() {
+    if (!adminProjectDraft || !adminEditor) return
+    let body = ''
+    if (adminProjectStep === 'info') body = '<div class="admin-form admin-form-grid"><label>Nombre<input name="name" maxlength="160" value="' + escapeHtml(adminProjectDraft.name) + '" oninput="syncAdminProjectName(this.value)"></label><label>Slug<input name="slug" maxlength="100" value="' + escapeHtml(adminProjectDraft.slug) + '"></label><label class="wide">Descripción<textarea name="summary" maxlength="1000">' + escapeHtml(adminProjectDraft.summary) + '</textarea></label><label class="wide">URL de portada<input name="imageUrl" maxlength="2048" value="' + escapeHtml(adminProjectDraft.imageUrl || '') + '"></label><label class="wide">URL del tráiler<input name="trailerUrl" maxlength="2048" value="' + escapeHtml(adminProjectDraft.trailerUrl || '') + '"></label><label>Minecraft<input name="minecraftVersion" maxlength="32" placeholder="1.21.1" value="' + escapeHtml(adminProjectDraft.minecraftVersion) + '"></label><label>Loader<select name="loader">' + [['','Sin confirmar'],['neoforge','NeoForge'],['forge','Forge'],['fabric','Fabric'],['quilt','Quilt'],['vanilla','Vanilla']].map(([loader,label]) => '<option value="' + loader + '"' + (adminProjectDraft.loader === loader ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label><label>Versión del loader<input name="loaderVersion" maxlength="64" value="' + escapeHtml(adminProjectDraft.loaderVersion) + '"></label><label>Versión inicial<input name="version" maxlength="64" value="' + escapeHtml(adminProjectDraft.version) + '"></label>' + (adminProjectDraft.detection ? '<div class="admin-detection-note wide" data-state="' + (adminProjectDraft.detection.ambiguous ? 'warning' : 'confirmed') + '"><strong>' + (adminProjectDraft.detection.confirmed ? 'Detección confirmada' : 'Detección por revisar') + '</strong><span>' + escapeHtml((adminProjectDraft.detection.evidence || []).map((item) => item.source + ': ' + item.loader + (item.version ? ' ' + item.version : '')).join(' · ') || 'No hubo metadata suficiente; corrige los campos manualmente.') + '</span></div>' : '') + '</div>'
+    if (adminProjectStep === 'content') body = renderAdminContentManager()
+    if (adminProjectStep === 'config') body = '<div class="admin-form admin-form-grid"><label>Visibilidad<select name="visibility">' + [['draft','Borrador'],['public','Pública'],['private','Privada'],['unlisted','Oculta / no listada']].map(([value,label]) => '<option value="' + value + '"' + (adminProjectDraft.visibility === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label><label>Estado<select name="status">' + [['active','Activa'],['blocked','Desactivada'],['archived','Archivada']].map(([value,label]) => '<option value="' + value + '"' + (adminProjectDraft.status === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label><label>Acceso<select name="accessType">' + [['public','Público'],['discord_role','Rol de Discord'],['code','Código'],['hybrid','Discord o código']].map(([value,label]) => '<option value="' + value + '"' + (adminProjectDraft.accessType === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label><label>Política de actualización<select name="updatePolicy"><option value="managed"' + (adminProjectDraft.updatePolicy === 'managed' ? ' selected' : '') + '>Administrada e incremental</option><option value="prompt"' + (adminProjectDraft.updatePolicy === 'prompt' ? ' selected' : '') + '>Preguntar antes de actualizar</option></select></label><label class="admin-check"><input type="checkbox" name="requiresCode"' + (adminProjectDraft.requiresCode ? ' checked' : '') + '> Requiere código de acceso validado por backend</label><label class="admin-check"><input type="checkbox" name="featured"' + (adminProjectDraft.featured ? ' checked' : '') + '> Proyecto destacado</label><div class="admin-safety-note wide"><strong>Estados independientes</strong><span>Privado conserva su tarjeta y exige acceso; oculto no aparece; desactivado queda bloqueado; borrador no se publica.</span></div></div>'
+    if (adminProjectStep === 'review') {
+        const ready = adminProjectDraft.files.filter((file) => file.status === 'ready').length
+        const pending = adminProjectDraft.files.length - ready
+        body = '<div class="admin-review-grid"><article><span>Instancia</span><strong>' + escapeHtml(adminProjectDraft.name || 'Sin nombre') + '</strong><small>' + escapeHtml(adminProjectDraft.minecraftVersion || 'Minecraft pendiente') + ' · ' + escapeHtml(adminProjectDraft.loader) + '</small></article><article><span>Versión</span><strong>' + escapeHtml(adminProjectDraft.version) + '</strong><small>' + escapeHtml(adminProjectDraft.visibility) + '</small></article><article><span>Contenido</span><strong>' + adminProjectDraft.files.length + ' archivos</strong><small>' + ready + ' verificados · ' + pending + ' pendientes</small></article><article><span>Tamaño</span><strong>' + formatDownloadBytes(adminProjectDraft.files.reduce((sum, file) => sum + Number(file.size || 0), 0)) + '</strong><small>Estimado sin comprimir</small></article></div>' + (adminExternalProgress ? '<div class="admin-manifest-ok"><strong>Verificando externos ' + Number(adminExternalProgress.position || 0) + ' / ' + Number(adminExternalProgress.total || 0) + '</strong><span>' + escapeHtml(adminExternalProgress.path || 'Preparando descargas seguras…') + '</span></div>' : '') + ((adminProjectDraft.warnings || []).length ? '<div class="admin-validation-list warning"><strong>Advertencias</strong>' + adminProjectDraft.warnings.map((warning) => '<span>' + escapeHtml(warning) + '</span>').join('') + '</div>' : '') + ((adminProjectDraft.conflicts || []).length ? '<div class="admin-validation-list danger"><strong>Conflictos</strong>' + adminProjectDraft.conflicts.map((warning) => '<span>' + escapeHtml(warning) + '</span>').join('') + '</div>' : '') + (adminManifestPreview ? '<div class="admin-manifest-ok"><strong>Manifiesto v2 validado</strong><span>SHA-256 ' + escapeHtml(adminManifestPreview.sha256) + '</span><span>Nuevos ' + adminManifestPreview.diff.added + ' · Modificados ' + adminManifestPreview.diff.modified + ' · Eliminados ' + adminManifestPreview.diff.removed + '</span></div>' : '<button type="button" class="btn-secondary" onclick="validateAdminManifest()"' + (adminExternalProgress ? ' disabled' : '') + '>' + (pending ? `Descargar y verificar ${pending} externos` : 'Validar manifiesto y cambios') + '</button>')
+        body += adminGitHubStatus.configured
+            ? '<div class="admin-safety-note"><strong>GitHub conectado</strong><span>' + escapeHtml(adminGitHubStatus.repository || 'Pizzha541/testmodpack') + ' · credencial cifrada por Windows.</span></div><button type="button" class="btn-secondary primary" onclick="publishAdminProjectRelease()"' + (!adminProjectDraft.id || !adminManifestPreview || adminPublishInFlight ? ' disabled' : '') + '>' + (adminPublishInFlight ? 'Publicando y verificando…' : 'Publicar Release y versión') + '</button>'
+            : (adminGitHubStatus.error ? '<div class="admin-validation-list danger"><strong>GitHub no está disponible para publicar</strong><span>' + escapeHtml(adminGitHubStatus.error) + '</span></div>' : '') + '<form class="admin-form" onsubmit="configureAdminGitHub(event)"><h3>' + (adminGitHubStatus.credentialStored ? 'Reemplazar credencial' : 'Conectar publicación') + '</h3><p>Token fine-grained limitado a Pizzha541/testmodpack con Contents: Read and write. Se cifra con Windows y nunca se envía a Appwrite.</p><label>Token de GitHub<input name="token" type="password" required autocomplete="new-password" placeholder="github_pat_..."></label><button class="btn-secondary primary">Verificar y guardar</button></form>'
+    }
+    adminEditor.innerHTML = '<div class="admin-project-editor"><header><div><span class="eyebrow">Editor visual</span><h3>' + escapeHtml(adminProjectDraft.name || 'Nuevo modpack') + '</h3></div><div class="admin-editor-header-actions"><button type="button" class="btn-secondary" onclick="resetAdminProjectEditor()">Nuevo modpack</button><button type="button" class="icon-button" onclick="closeAdminProjectEditor()" title="Cerrar">×</button></div></header>' + adminProjectStepsHtml() + '<div class="admin-wizard-body">' + body + '</div><footer><button type="button" class="btn-secondary" onclick="saveAdminProjectDraft()">Guardar borrador</button><div><button type="button" class="btn-secondary" onclick="moveAdminProjectStep(-1)">Anterior</button><button type="button" class="btn-secondary primary" onclick="moveAdminProjectStep(1)">' + (adminProjectStep === 'review' ? 'Guardar en Appwrite' : 'Continuar') + '</button></div></footer></div>'
+    if (adminProjectStep === 'config') {
+        adminEditor.querySelector('[name="visibility"]').value = adminProjectDraft.visibility
+        adminEditor.querySelector('[name="status"]').value = adminProjectDraft.status
+        adminEditor.querySelector('[name="updatePolicy"]').value = adminProjectDraft.updatePolicy
+    }
+}
+
+window.resetAdminProjectEditor = function(skipConfirmation = false) {
+    if (!skipConfirmation && adminProjectHasUnsavedChanges() && !window.confirm('Hay cambios sin guardar. ¿Limpiar el editor y comenzar un modpack nuevo?')) return false
+    adminProjectDraft = createEmptyAdminProjectDraft()
+    adminProjectStep = 'info'
+    adminProjectFilter = 'all'
+    adminManifestPreview = null
+    adminPublishInFlight = false
+    rememberAdminProjectBaseline()
+    loadAdminGitHubStatus()
+    renderAdminProjectEditor()
+    return true
+}
+window.openAdminProjectCreator = function() { return window.resetAdminProjectEditor(!adminProjectDraft) }
+window.closeAdminProjectEditor = function() { if (adminProjectHasUnsavedChanges() && !window.confirm('Hay cambios sin guardar. ¿Cerrar el editor?')) return; adminProjectDraft = null; adminProjectBaseline = ''; adminManifestPreview = null; renderAdminWorkspace() }
+window.syncAdminProjectName = function(value) { if (adminProjectDraft && !adminProjectDraft.slug) { adminProjectDraft.name = value; const slug = adminEditor.querySelector('[name="slug"]'); if (slug) slug.value = adminSlug(value) } }
+window.setAdminProjectStep = function(step) { captureAdminProjectDraft(); if (['info','content','config','review'].includes(step)) { adminProjectStep = step; renderAdminProjectEditor() } }
+window.moveAdminProjectStep = function(direction) { captureAdminProjectDraft(); const steps = ['info','content','config','review']; const index = steps.indexOf(adminProjectStep); if (adminProjectStep === 'review' && direction > 0) return window.saveAdminProjectDraft(); adminProjectStep = steps[Math.max(0, Math.min(steps.length - 1, index + direction))]; renderAdminProjectEditor() }
+window.setAdminProjectFilter = function(kind) { adminProjectFilter = kind; renderAdminProjectEditor() }
+window.removeAdminDraftFile = function(index) { if (!adminProjectDraft) return; adminProjectDraft.files.splice(index, 1); adminManifestPreview = null; renderAdminProjectEditor() }
+window.changeAdminDraftFileCategory = function(index, kind) { if (adminProjectDraft?.files[index]) adminProjectDraft.files[index].kind = kind }
+
+window.replaceAdminDraftFile = async function(index) {
+    const previous = adminProjectDraft?.files[index]
+    if (!previous) return
+    try {
+        const result = await ipcRenderer.invoke('admin-select-content-files', { category: previous.kind })
+        if (result.canceled || !result.analysis.files[0]) return
+        if (result.analysis.files.length > 1) showToast('Para reemplazar se utilizó únicamente el primer archivo seleccionado.', 'info')
+        adminProjectDraft.files.splice(index, 1, result.analysis.files[0])
+        adminProjectDraft.warnings.push(...result.analysis.warnings)
+        adminProjectDraft.conflicts.push(...result.analysis.conflicts)
+        adminManifestPreview = null
+        renderAdminProjectEditor()
+    } catch (error) { showToast(error.message || 'No se pudo reemplazar el archivo.', 'error') }
+}
+
+window.addAdminContentFiles = async function() {
+    try { const result = await ipcRenderer.invoke('admin-select-content-files', { category: adminProjectFilter === 'all' ? '' : adminProjectFilter }); if (!result.canceled) { mergeAdminAnalysisFiles(result.analysis); adminManifestPreview = null; renderAdminProjectEditor() } } catch (error) { showToast(error.message || 'No se pudieron analizar los archivos.', 'error') }
+}
+
+window.importAdminModpack = async function() {
+    try { const result = await ipcRenderer.invoke('admin-import-modpack'); if (result.canceled) return; const analysis = result.analysis; adminProjectDraft.files = analysis.files; adminProjectDraft.warnings = analysis.warnings; adminProjectDraft.conflicts = analysis.conflicts; Object.assign(adminProjectDraft, { name: analysis.metadata.name || adminProjectDraft.name, version: analysis.metadata.version || adminProjectDraft.version, summary: analysis.metadata.summary || adminProjectDraft.summary, minecraftVersion: analysis.metadata.minecraftVersion || '', loader: analysis.metadata.loader || '', loaderVersion: analysis.metadata.loaderVersion || '', detection: analysis.metadata.detection || null }); adminProjectDraft.slug ||= adminSlug(adminProjectDraft.name); adminManifestPreview = null; renderAdminProjectEditor(); showToast('Importación analizada. Revisa el contenido antes de guardar.', 'success') } catch (error) { showToast(error.message || 'El modpack no superó la validación.', 'error') }
+}
+
+window.importAdminModpackFromWelcome = function() { window.openAdminProjectCreator(); adminProjectStep = 'content'; renderAdminProjectEditor(); window.importAdminModpack() }
+
+window.editExistingAdminProject = function(resourceId) {
+    const item = (adminState.items || []).find((entry) => String(entry.$id || entry.id) === String(resourceId))
+    if (!item) return
+    const existingFiles = (item.files || []).map((file) => ({ ...file, id: file.$id || file.id, name: String(file.path || '').split('/').pop(), status: 'ready', policy: file.client_policy || 'managed', source: 'published' }))
+    adminProjectDraft = { ...createEmptyAdminProjectDraft(), id: resourceId, name: item.name || '', slug: item.slug || '', summary: item.summary || '', imageUrl: item.image_url || '', trailerUrl: item.trailer_url || '', featured: Boolean(item.featured), accessType: item.access_type || 'public', visibility: item.visibility || 'draft', status: item.status || 'active', requiresCode: Boolean(item.requires_code), minecraftVersion: item.currentVersion?.minecraft_version || '', loader: item.currentVersion?.loader || '', loaderVersion: item.currentVersion?.loader_version || '', version: item.currentVersion?.version || '1.0.0', files: existingFiles.map((file) => ({ ...file })), previousFiles: existingFiles.map((file) => ({ ...file })) }
+    adminProjectStep = 'info'
+    rememberAdminProjectBaseline()
+    renderAdminProjectEditor()
+}
+
+window.archiveAdminProject = function(resourceId) {
+    if (!window.confirm('¿Archivar esta instancia? Quedará oculta y desactivada, pero no se borrarán versiones ni archivos.')) return
+    runAdminAction('project.archive', { targetId: resourceId, resource: 'project', data: {} })
+}
+
+window.deleteAdminProject = async function(resourceId) {
+    const item = (adminState.items || []).find((entry) => String(entry.$id || entry.id) === String(resourceId))
+    if (!item) return showToast('El proyecto ya no está disponible.', 'error')
+    const details = `${Number(item.version_count || 0)} versiones, ${Number(item.file_count || 0)} archivos y ${Number(item.active_code_count || 0)} códigos activos`
+    if (!window.confirm(`Eliminar definitivamente "${item.name}"?\n\nSe procesarán ${details}. Las noticias y conversaciones conservarán su contenido, pero perderán el vínculo al proyecto. Esta acción no es equivalente a archivar.`)) return
+    const confirmation = window.prompt(`Escribe exactamente el slug para confirmar:\n${item.slug}`, '')
+    if (confirmation !== item.slug) return showToast('La confirmación no coincide; no se eliminó nada.', 'info')
+    try {
+        const result = await ipcRenderer.invoke('admin-delete-project', { projectId: resourceId, confirmSlug: confirmation, allowActive: item.status === 'active' })
+        if (!result?.ok || result.result?.status !== 'deleted') throw new Error('El backend no confirmó la eliminación completa.')
+        adminProjectDraft = null
+        showToast(`Proyecto eliminado. ${result.counts?.versions || 0} versiones y ${result.counts?.files || 0} archivos procesados.`, 'success')
+        window.refreshAdminView()
+        window.refreshCatalog({ quiet: true })
+    } catch (error) {
+        showToast(error.message || 'La eliminación no se completó; revisa la auditoría y el trabajo de limpieza.', 'error')
+    }
+}
+
+window.changeAdminProjectVisibility = function(resourceId, visibility) {
+    runAdminAction('project.visibility', { targetId: resourceId, resource: 'project', data: { visibility } })
+}
+
+window.changeAdminProjectStatus = function(resourceId, status) {
+    runAdminAction('project.status', { targetId: resourceId, resource: 'project', data: { status } })
+}
+
+window.validateAdminManifest = async function() {
+    captureAdminProjectDraft()
+    try {
+        const pending = adminProjectDraft.files.filter((file) => !/^[a-f0-9]{64}$/i.test(String(file.sha256 || '')))
+        if (pending.length) {
+            const bytes = pending.reduce((sum, file) => sum + Number(file.size || 0), 0)
+            if (!window.confirm(`Hay ${pending.length} archivos externos (${formatDownloadBytes(bytes)}). Se descargarán desde sus URLs declaradas y se comprobarán SHA-1/SHA-512 y SHA-256 antes de continuar. ¿Verificar ahora?`)) return
+            adminExternalProgress = { position: 0, total: pending.length, path: '', phase: 'starting' }
+            renderAdminProjectEditor()
+            const resolved = await ipcRenderer.invoke('admin-resolve-external-files', { files: adminProjectDraft.files })
+            adminProjectDraft.files = resolved.files
+            adminProjectDraft.warnings = [...new Set([...(adminProjectDraft.warnings || []), `${resolved.resolved} archivos externos descargados y verificados.`])]
+            await ipcRenderer.invoke('admin-save-draft', adminProjectDraft)
+            adminExternalProgress = null
+        }
+        adminManifestPreview = await ipcRenderer.invoke('admin-build-manifest', { projectId: adminProjectDraft.slug, version: adminProjectDraft.version, minecraftVersion: adminProjectDraft.minecraftVersion, loader: adminProjectDraft.loader, loaderVersion: adminProjectDraft.loaderVersion, files: adminProjectDraft.files, previousFiles: adminProjectDraft.previousFiles })
+        renderAdminProjectEditor()
+        showToast('Manifiesto generado con SHA-256 verificados.', 'success')
+    } catch (error) {
+        adminExternalProgress = null
+        adminManifestPreview = null
+        renderAdminProjectEditor()
+        showToast(error.message || 'El manifiesto contiene errores.', 'error')
+    }
+}
+
+async function loadAdminLocalDrafts() {
+    try {
+        const result = await ipcRenderer.invoke('admin-load-drafts')
+        adminLocalDrafts = Array.isArray(result.drafts) ? result.drafts : []
+        if (activeAdminView === 'projects' && !adminProjectDraft) renderAdminWorkspace()
+    } catch { adminLocalDrafts = [] }
+}
+
+async function loadAdminGitHubStatus() {
+    try {
+        adminGitHubStatus = await ipcRenderer.invoke('admin-github-status')
+    } catch {
+        adminGitHubStatus = { configured: false, canPublish: false, repository: 'Pizzha541/testmodpack' }
+    }
+    if (adminProjectDraft && adminProjectStep === 'review') renderAdminProjectEditor()
+}
+
+window.configureAdminGitHub = async function(event) {
+    event.preventDefault()
+    const input = event.currentTarget.querySelector('[name="token"]')
+    const token = String(input?.value || '')
+    if (input) input.value = ''
+    try {
+        adminGitHubStatus = await ipcRenderer.invoke('admin-save-github-token', { token })
+        showToast('GitHub verificado. La credencial quedó cifrada por Windows.', 'success')
+        renderAdminProjectEditor()
+    } catch (error) {
+        showToast(error.message || 'No se pudo verificar la credencial de GitHub.', 'error')
+    }
+}
+
+window.publishAdminProjectRelease = async function() {
+    if (adminPublishInFlight) return
+    captureAdminProjectDraft()
+    if (!adminProjectDraft?.id) return showToast('Guarda primero el proyecto en Appwrite.', 'error')
+    if (!adminManifestPreview) return showToast('Valida primero el manifiesto y sus hashes.', 'error')
+    if (!window.confirm('¿Crear y publicar esta Release en GitHub y activar la versión en Appwrite?')) return
+    adminPublishInFlight = true
+    renderAdminProjectEditor()
+    try {
+        showToast('Preparando Release, Appwrite y verificación del catálogo. No cierres el Launcher.', 'info')
+        const result = await ipcRenderer.invoke('admin-publish-release', { ...adminProjectDraft, changelog: adminProjectDraft.changelog || '' })
+        if (!result?.ok || !result.releaseUrl || !result.versionId || result.catalogSynced !== true) throw new Error('La publicación no pudo verificarse de extremo a extremo. Revisa la Release y el borrador en Appwrite.')
+        showToast(`Versión publicada correctamente (${result.tag}).`, 'success')
+        adminManifestPreview = null
+        rememberAdminProjectBaseline()
+        window.refreshAdminView()
+        window.refreshCatalog({ quiet: true })
+    } catch (error) {
+        showToast(error.message || 'La publicación no se completó; la Release quedó en borrador cuando fue posible.', 'error')
+    } finally {
+        adminPublishInFlight = false
+        if (adminProjectDraft) renderAdminProjectEditor()
+    }
+}
+
+window.openAdminLocalDraft = function(slug) {
+    const draft = adminLocalDrafts.find((item) => item.slug === slug)
+    if (!draft) return showToast('El borrador local ya no está disponible.', 'error')
+    adminProjectDraft = { ...createEmptyAdminProjectDraft(), ...draft, files: Array.isArray(draft.files) ? draft.files : [], previousFiles: Array.isArray(draft.previousFiles) ? draft.previousFiles : [] }
+    adminProjectStep = 'info'
+    adminManifestPreview = null
+    rememberAdminProjectBaseline()
+    renderAdminProjectEditor()
+}
+
+window.saveAdminProjectDraft = async function() {
+    captureAdminProjectDraft()
+    if (!adminProjectDraft.name || !adminProjectDraft.slug) return showToast('Nombre y slug son obligatorios.', 'error')
+    try {
+        await ipcRenderer.invoke('admin-save-draft', adminProjectDraft)
+        await loadAdminLocalDrafts()
+        rememberAdminProjectBaseline()
+        showToast('Borrador guardado localmente con hashes y referencias.', 'success')
+    } catch (error) { return showToast(error.message || 'No se pudo guardar el borrador local.', 'error') }
+    if (adminState.authorized) runAdminAction(adminProjectDraft.id ? 'project.update' : 'project.create', { targetId: adminProjectDraft.id || '', resource: 'project', data: { slug: adminProjectDraft.slug, name: adminProjectDraft.name, summary: adminProjectDraft.summary, imageUrl: adminProjectDraft.imageUrl, trailerUrl: adminProjectDraft.trailerUrl, featured: adminProjectDraft.featured, accessType: adminProjectDraft.accessType, visibility: adminProjectDraft.visibility, status: adminProjectDraft.status, requiresCode: adminProjectDraft.requiresCode } })
+}
+
+function emptyAdminNewsDraft() {
+    return { id: '', slug: '', title: '', excerpt: '', body: '', imageUrl: '', category: 'launcher', tags: [], publishAt: '', featured: false, priority: 0, projectSlug: '', version: '', actionLabel: '', actionUrl: '', status: 'draft' }
+}
+
+function newsDraftFromItem(item = {}) {
+    let tags = []
+    let action = null
+    try { tags = item.tags_json ? JSON.parse(item.tags_json) : [] } catch {}
+    try { action = item.action_json ? JSON.parse(item.action_json) : null } catch {}
+    return { ...emptyAdminNewsDraft(), id: item.$id || '', slug: item.slug || '', title: item.title || '', excerpt: item.excerpt || '', body: item.body || '', imageUrl: item.image_url || '', category: item.category || 'launcher', tags: Array.isArray(tags) ? tags : [], publishAt: item.publish_at ? String(item.publish_at).slice(0, 16) : '', featured: Boolean(item.featured), priority: Number(item.priority || 0), projectSlug: item.project_slug || '', version: item.version || '', actionLabel: action?.label || '', actionUrl: action?.value || '', status: item.status || 'draft' }
+}
+
+function captureAdminNewsDraft() {
+    if (!adminNewsDraft || !adminEditor) return
+    for (const name of ['slug','title','excerpt','body','imageUrl','category','publishAt','projectSlug','version','actionLabel','actionUrl','status']) {
+        const input = adminEditor.querySelector(`[name="${name}"]`)
+        if (input) adminNewsDraft[name] = String(input.value || '').trim()
+    }
+    adminNewsDraft.tags = String(adminEditor.querySelector('[name="tags"]')?.value || '').split(',').map((item) => item.trim()).filter(Boolean).slice(0, 20)
+    adminNewsDraft.priority = Number(adminEditor.querySelector('[name="priority"]')?.value || 0)
+    adminNewsDraft.featured = Boolean(adminEditor.querySelector('[name="featured"]')?.checked)
+}
+
+function newsPreviewBody(value) {
+    return String(value || '').split(/\r?\n/).map((line) => {
+        const safe = escapeHtml(line)
+        if (/^###\s+/.test(line)) return '<h4>' + escapeHtml(line.replace(/^###\s+/, '')) + '</h4>'
+        if (/^##\s+/.test(line)) return '<h3>' + escapeHtml(line.replace(/^##\s+/, '')) + '</h3>'
+        if (/^#\s+/.test(line)) return '<h2>' + escapeHtml(line.replace(/^#\s+/, '')) + '</h2>'
+        if (/^[-*]\s+/.test(line)) return '<div class="news-preview-list">• ' + escapeHtml(line.replace(/^[-*]\s+/, '')) + '</div>'
+        if (/^---+$/.test(line.trim())) return '<hr>'
+        return safe ? '<p>' + safe.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>') + '</p>' : '<br>'
+    }).join('')
+}
+
+function renderAdminNewsEditor() {
+    if (!adminNewsDraft || !adminEditor) return
+    if (adminNewsPreview) {
+        adminEditor.innerHTML = '<div class="admin-news-editor"><header><div><span class="eyebrow">Vista previa del Launcher</span><h3>' + escapeHtml(adminNewsDraft.title || 'Noticia sin título') + '</h3></div><button class="btn-secondary" onclick="toggleAdminNewsPreview(false)">Volver al editor</button></header><article class="admin-news-preview">' + (adminNewsDraft.imageUrl ? '<img src="' + escapeHtml(adminNewsDraft.imageUrl) + '" alt="">' : '') + '<span>' + escapeHtml(adminNewsDraft.category || 'launcher') + (adminNewsDraft.publishAt ? ' · ' + escapeHtml(adminNewsDraft.publishAt) : '') + '</span><h2>' + escapeHtml(adminNewsDraft.title || 'Noticia sin título') + '</h2><strong>' + escapeHtml(adminNewsDraft.excerpt || '') + '</strong><div>' + newsPreviewBody(adminNewsDraft.body) + '</div>' + (adminNewsDraft.tags.length ? '<footer>' + adminNewsDraft.tags.map((tag) => '<em>#' + escapeHtml(tag) + '</em>').join('') + '</footer>' : '') + '</article></div>'
+        return
+    }
+    adminEditor.innerHTML = '<form class="admin-news-editor admin-form" onsubmit="saveAdminNews(event)"><header><div><span class="eyebrow">Editor de Noticias</span><h3>' + escapeHtml(adminNewsDraft.id ? 'Editar noticia' : 'Nueva noticia') + '</h3></div><button type="button" class="btn-secondary" onclick="toggleAdminNewsPreview(true)">Vista previa</button></header><div class="admin-form admin-form-grid"><label>Título<input name="title" required maxlength="200" value="' + escapeHtml(adminNewsDraft.title) + '"></label><label>Slug<input name="slug" required maxlength="120" value="' + escapeHtml(adminNewsDraft.slug) + '" oninput="this.value=this.value.toLowerCase().replace(/[^a-z0-9_-]+/g,\'-\')"></label><label class="wide">Descripción breve<textarea name="excerpt" maxlength="1000">' + escapeHtml(adminNewsDraft.excerpt) + '</textarea></label><label class="wide">Contenido Markdown<textarea class="admin-news-body" name="body" required maxlength="12000" placeholder="# Encabezado\n\nTexto, **negrita** y listas.">' + escapeHtml(adminNewsDraft.body) + '</textarea></label><label class="wide">Imagen principal HTTPS<input name="imageUrl" maxlength="2048" value="' + escapeHtml(adminNewsDraft.imageUrl) + '"></label><label>Categoría<input name="category" maxlength="80" value="' + escapeHtml(adminNewsDraft.category) + '"></label><label>Etiquetas separadas por coma<input name="tags" maxlength="500" value="' + escapeHtml(adminNewsDraft.tags.join(', ')) + '"></label><label>Fecha y hora<input name="publishAt" type="datetime-local" value="' + escapeHtml(adminNewsDraft.publishAt) + '"></label><label>Estado<select name="status">' + [['draft','Borrador'],['scheduled','Programada'],['published','Publicada'],['archived','Archivada']].map(([value,label]) => '<option value="' + value + '"' + (adminNewsDraft.status === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label><label>Prioridad<input name="priority" type="number" min="-1000" max="1000" value="' + Number(adminNewsDraft.priority || 0) + '"></label><label class="admin-check"><input name="featured" type="checkbox"' + (adminNewsDraft.featured ? ' checked' : '') + '> Destacar noticia</label><label>Proyecto relacionado<input name="projectSlug" maxlength="100" value="' + escapeHtml(adminNewsDraft.projectSlug) + '"></label><label>Versión relacionada<input name="version" maxlength="64" value="' + escapeHtml(adminNewsDraft.version) + '"></label><label>Texto del enlace<input name="actionLabel" maxlength="80" value="' + escapeHtml(adminNewsDraft.actionLabel) + '"></label><label>URL del enlace<input name="actionUrl" maxlength="2048" value="' + escapeHtml(adminNewsDraft.actionUrl) + '"></label></div><footer><div><button type="button" class="btn-secondary" onclick="openAdminNewsEditor()">Limpiar</button>' + (adminNewsDraft.id ? '<button type="button" class="btn-secondary danger" onclick="deleteAdminNews(\'' + escapeHtml(adminNewsDraft.id) + '\')">Eliminar</button>' : '') + '</div><div>' + (adminNewsDraft.id && adminNewsDraft.status === 'published' ? '<button type="button" class="btn-secondary" onclick="unpublishAdminNews(\'' + escapeHtml(adminNewsDraft.id) + '\')">Despublicar</button>' : adminNewsDraft.id ? '<button type="button" class="btn-secondary" onclick="publishAdminNews(\'' + escapeHtml(adminNewsDraft.id) + '\')">Publicar</button>' : '') + '<button class="btn-secondary primary">Guardar</button></div></footer></form>'
+}
+
+window.openAdminNewsEditor = function(resourceId = '') {
+    const item = (adminState.items || []).find((entry) => String(entry.$id || '') === String(resourceId))
+    adminNewsDraft = item ? newsDraftFromItem(item) : emptyAdminNewsDraft()
+    adminNewsPreview = false
+    renderAdminNewsEditor()
+}
+
+window.toggleAdminNewsPreview = function(show) {
+    captureAdminNewsDraft()
+    if (!adminNewsDraft.title || !adminNewsDraft.body) return showToast('Añade título y contenido antes de previsualizar.', 'info')
+    adminNewsPreview = Boolean(show)
+    renderAdminNewsEditor()
+}
+
+window.saveAdminNews = function(event) {
+    event.preventDefault()
+    captureAdminNewsDraft()
+    const action = adminNewsDraft.actionUrl ? { type: 'external', label: adminNewsDraft.actionLabel || 'Abrir enlace', value: adminNewsDraft.actionUrl } : null
+    const data = { slug: adminNewsDraft.slug, title: adminNewsDraft.title, excerpt: adminNewsDraft.excerpt, body: adminNewsDraft.body, imageUrl: adminNewsDraft.imageUrl, category: adminNewsDraft.category, tags: adminNewsDraft.tags, publishAt: adminNewsDraft.publishAt ? new Date(adminNewsDraft.publishAt).toISOString() : null, featured: adminNewsDraft.featured, priority: adminNewsDraft.priority, projectSlug: adminNewsDraft.projectSlug, version: adminNewsDraft.version, action, status: adminNewsDraft.status }
+    runAdminAction(adminNewsDraft.id ? 'news.update' : 'news.create', { targetId: adminNewsDraft.id, resource: 'news', data })
+}
+
+window.publishAdminNews = function(resourceId) { if (window.confirm('¿Publicar esta noticia y mostrarla en el Launcher?')) runAdminAction('news.publish', { targetId: resourceId, resource: 'news', data: {} }) }
+window.unpublishAdminNews = function(resourceId) { if (window.confirm('¿Despublicar esta noticia y conservarla como borrador?')) runAdminAction('news.unpublish', { targetId: resourceId, resource: 'news', data: {} }) }
+window.deleteAdminNews = function(resourceId) {
+    const item = (adminState.items || []).find((entry) => String(entry.$id || '') === String(resourceId))
+    if (!item || !window.confirm(`Eliminar definitivamente la noticia "${item.title}"?`)) return
+    const confirmation = window.prompt(`Escribe exactamente ${item.slug} para confirmar:`, '')
+    if (confirmation !== item.slug) return showToast('La confirmación no coincide.', 'info')
+    runAdminAction('news.delete', { targetId: resourceId, resource: 'news', data: { confirmSlug: confirmation } })
+}
+
+window.setAdminNewsFilter = function(value) { adminNewsFilter = value; renderAdminWorkspace() }
+
+function renderAdminWorkspace() {
+    renderAdminEntry()
+    if (!adminList || !adminEditor) return
+    document.querySelectorAll('[data-admin-view]').forEach((button) => button.classList.toggle('active', button.dataset.adminView === activeAdminView))
+    const primaryAction = document.getElementById('admin-primary-action')
+    if (primaryAction) {
+        primaryAction.hidden = !['projects', 'news'].includes(activeAdminView) || !adminState.authorized
+        primaryAction.textContent = activeAdminView === 'news' ? '+ Nueva noticia' : '+ Crear modpack'
+        primaryAction.onclick = activeAdminView === 'news' ? () => window.openAdminNewsEditor() : () => window.openAdminProjectCreator()
+    }
+    if (adminPanelStatus) adminPanelStatus.textContent = adminState.authorized ? 'Autorización verificada por obsidian-api.' : 'Sin autorización remota. No se permiten operaciones.'
+    if (!adminState.authorized) {
+        adminList.innerHTML = adminEmpty('Panel protegido', 'Las herramientas se habilitarán únicamente tras una respuesta autorizada de la Function.')
+        adminEditor.innerHTML = adminEmpty('Denegación por defecto', 'Ocultar botones no concede permisos; el backend vuelve a validar cada acción.')
+        return
+    }
+    if (activeAdminView === 'overview') {
+        adminList.innerHTML = adminCountsHtml()
+        const audit = adminState.recentAudit || []
+        adminEditor.innerHTML = '<h3>Actividad reciente</h3>' + (audit.length ? audit.map((item) => '<article class="admin-audit-row"><strong>' + escapeHtml(item.action) + '</strong><span>' + escapeHtml(item.resource_type || '') + ' · ' + escapeHtml(item.created_at || '') + '</span></article>').join('') : adminEmpty('Sin actividad reciente'))
+        return
+    }
+    const allItems = Array.isArray(adminState.items) ? adminState.items : []
+    const items = activeAdminView === 'news' && adminNewsFilter !== 'all' ? allItems.filter((item) => item.status === adminNewsFilter) : allItems
+    const remoteRows = items.map((item) => activeAdminView === 'projects'
+        ? '<button class="admin-project-row" onclick="selectAdminResource(\'' + escapeHtml(item.$id || item.id || '') + '\')"><span class="admin-project-thumb">' + escapeHtml(String(item.name || '?').slice(0, 1).toUpperCase()) + '</span><span><strong>' + escapeHtml(adminItemTitle(item)) + '</strong><small>' + escapeHtml(item.currentVersion ? item.currentVersion.minecraft_version + ' · ' + item.currentVersion.loader + ' · ' + item.currentVersion.version : item.summary || 'Sin versión publicada') + '</small><em>' + escapeHtml(item.visibility || 'draft') + ' · ' + Number(item.file_count || 0) + ' archivos</em></span></button>'
+        : '<button class="admin-resource-row" onclick="selectAdminResource(\'' + escapeHtml(item.$id || item.id || '') + '\')"><strong>' + escapeHtml(adminItemTitle(item)) + '</strong><span>' + escapeHtml(item.status || item.visibility || item.category || item.resource_type || '') + (activeAdminView === 'news' && item.featured ? ' · DESTACADA' : '') + '</span></button>').join('')
+    const localRows = activeAdminView === 'projects' ? adminLocalDrafts.map((draft) => '<button class="admin-project-row local" onclick="openAdminLocalDraft(\'' + escapeHtml(draft.slug) + '\')"><span class="admin-project-thumb">' + escapeHtml(String(draft.name || '?').slice(0, 1).toUpperCase()) + '</span><span><strong>' + escapeHtml(draft.name) + '</strong><small>' + escapeHtml(draft.summary || 'Borrador guardado en este equipo') + '</small><em>LOCAL · ' + escapeHtml(draft.version || 'sin versión') + '</em></span></button>').join('') : ''
+    adminList.innerHTML = remoteRows + localRows || adminEmpty('Sin resultados', 'Actualiza este apartado o crea un recurso cuando corresponda.')
+    if (activeAdminView === 'projects') {
+        if (adminProjectDraft) renderAdminProjectEditor()
+        else adminEditor.innerHTML = '<div class="admin-project-welcome"><span class="admin-project-orb">◆</span><h3>Administra el catálogo desde un solo lugar</h3><p>Selecciona una instancia para editarla o crea un modpack con contenido verificable y versiones integradas.</p><button class="btn-secondary primary" onclick="openAdminProjectCreator()">+ Crear modpack</button><button class="btn-secondary" onclick="importAdminModpackFromWelcome()">Importar modpack</button></div>'
+    } else if (activeAdminView === 'news') {
+        adminList.insertAdjacentHTML('afterbegin', '<div class="admin-news-filters">' + [['all','Todas'],['draft','Borradores'],['scheduled','Programadas'],['published','Publicadas'],['archived','Archivadas']].map(([value,label]) => '<button class="' + (adminNewsFilter === value ? 'active' : '') + '" onclick="setAdminNewsFilter(\'' + value + '\')">' + label + '</button>').join('') + '</div>')
+        if (adminNewsDraft) renderAdminNewsEditor()
+        else adminEditor.innerHTML = '<div class="admin-project-welcome"><span class="admin-project-orb">◆</span><h3>Noticias del Launcher</h3><p>Crea borradores, programa publicaciones y revisa la vista previa antes de hacerlas visibles.</p><button class="btn-secondary primary" onclick="openAdminNewsEditor()">+ Nueva noticia</button></div>'
+    } else if (activeAdminView === 'codes') {
+        adminEditor.innerHTML = '<form class="admin-form" onsubmit="createAdminAccessCode(event)"><h3>Nuevo código</h3><label>ID de instancia<input name="projectId" required maxlength="36"></label><label>Etiqueta<input name="label" maxlength="100"></label><label>Código<input name="code" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label><label>Usos máximos<input name="maxUses" type="number" min="0"></label><button class="btn-secondary primary">Crear código seguro</button><small>Solo el hash scrypt y su salt se enviarán a la base de datos.</small></form>'
+    } else {
+        adminEditor.innerHTML = adminEmpty('Gestión de ' + activeAdminView, 'Selecciona un elemento para ver sus acciones permitidas.')
+    }
+}
+
+function runAdminAction(type, options = {}) {
+    const requestId = 'admin-' + Date.now() + '-' + (++adminRequestSequence)
+    ipcRenderer.send('admin-action', { type, requestId, ...options })
+    return requestId
+}
+
+window.openAdminPanel = function() {
+    if (!adminState.authorized) return showToast('El backend no ha autorizado esta cuenta como administradora.', 'error')
+    window.switchTab('admin')
+    activeAdminView = 'overview'
+    renderAdminWorkspace()
+    runAdminAction('admin.refresh')
+}
+
+window.closeAdminPanel = function() {
+    window.switchTab('account')
+}
+
+window.setAdminView = function(view) {
+    if (!['overview', 'users', 'reports', 'projects', 'news', 'codes', 'audit'].includes(view)) return
+    if (adminProjectDraft && adminProjectHasUnsavedChanges() && !window.confirm('Hay cambios sin guardar en el editor. ¿Cambiar de apartado y descartarlos?')) return
+    activeAdminView = view
+    adminProjectDraft = null
+    adminProjectBaseline = ''
+    adminManifestPreview = null
+    if (view !== 'news') { adminNewsDraft = null; adminNewsPreview = false }
+    renderAdminWorkspace()
+    if (view === 'projects') loadAdminLocalDrafts()
+    if (view === 'projects') loadAdminGitHubStatus()
+    if (view !== 'overview') runAdminAction('resource.list', { resource: view, query: String(adminSearch?.value || '').trim() })
+}
+
+window.refreshAdminView = function() {
+    if (activeAdminView === 'overview') runAdminAction('admin.refresh')
+    else runAdminAction('resource.list', { resource: activeAdminView, query: String(adminSearch?.value || '').trim() })
+}
+
+window.selectAdminProjectPanel = function(resourceId, panel = 'info') {
+    const item = (adminState.items || []).find((entry) => String(entry.$id || entry.id) === String(resourceId))
+    if (!item || !adminEditor) return
+    const id = escapeHtml(item.$id || item.id || '')
+    const tabs = [['info','Información'],['versions','Versiones'],['content','Contenido'],['codes','Códigos'],['history','Historial']].map(([key,label]) => '<button class="' + (panel === key ? 'active' : '') + '" onclick="selectAdminProjectPanel(\'' + id + '\',\'' + key + '\')">' + label + '</button>').join('')
+    let body = ''
+    if (panel === 'info') body = '<div class="admin-project-meta"><article><span>Estado</span><strong>' + escapeHtml(item.status || 'active') + '</strong></article><article><span>Visibilidad</span><strong>' + escapeHtml(item.visibility || 'draft') + '</strong></article><article><span>Versión actual</span><strong>' + escapeHtml(item.currentVersion?.version || 'Sin publicar') + '</strong></article><article><span>Acceso</span><strong>' + escapeHtml(item.access_type || (item.requires_code ? 'code' : 'public')) + '</strong></article></div><div class="admin-form admin-form-grid"><label>Visibilidad<select onchange="changeAdminProjectVisibility(\'' + id + '\',this.value)">' + [['public','Pública'],['private','Privada'],['unlisted','Oculta'],['draft','Borrador']].map(([value,label]) => '<option value="' + value + '"' + (item.visibility === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label><label>Estado<select onchange="changeAdminProjectStatus(\'' + id + '\',this.value)">' + [['active','Activa'],['blocked','Desactivada'],['archived','Archivada']].map(([value,label]) => '<option value="' + value + '"' + (item.status === value ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label></div><div class="admin-safety-note"><strong>Eliminación por etapas</strong><span>Primero se oculta el proyecto, después se limpian Releases propias y finalmente Appwrite elimina versiones, archivos, códigos y accesos. Si falla antes del commit, se restaura; los trabajos incompletos quedan diagnosticados.</span></div><div class="admin-detail-actions"><button class="btn-secondary" onclick="editExistingAdminProject(\'' + id + '\')">Editar instancia</button><button class="btn-secondary" onclick="archiveAdminProject(\'' + id + '\')">Archivar instancia</button><button class="btn-secondary danger" onclick="deleteAdminProject(\'' + id + '\')">Eliminar definitivamente</button></div>'
+    if (panel === 'versions') body = '<div class="admin-project-panel-head"><div><strong>Versiones</strong><span>' + Number(item.version_count || 0) + ' registradas</span></div></div><form class="admin-form admin-form-grid" onsubmit="createAdminVersionForProject(event,\'' + id + '\')"><label>Versión<input name="version" required maxlength="64" placeholder="1.1.0"></label><label>Minecraft<input name="minecraftVersion" required maxlength="32" value="' + escapeHtml(item.currentVersion?.minecraft_version || '') + '"></label><label>Loader<select name="loader">' + ['neoforge','forge','fabric','quilt','vanilla'].map((value) => '<option value="' + value + '"' + (item.currentVersion?.loader === value ? ' selected' : '') + '>' + value + '</option>').join('') + '</select></label><label>Versión loader<input name="loaderVersion" maxlength="64"></label><label class="wide">ID del manifiesto<input name="manifestFileId" required maxlength="36" placeholder="manifest_..."></label><label class="wide">Cambios<textarea name="changelog" maxlength="12000"></textarea></label><button class="btn-secondary primary wide">Crear versión borrador</button></form>' + ((item.versions || []).map((version) => '<article class="admin-version-row"><div><strong>' + escapeHtml(version.version) + '</strong><span>' + escapeHtml(version.minecraft_version) + ' · ' + escapeHtml(version.loader) + ' ' + escapeHtml(version.loader_version || '') + '</span></div><em data-state="' + escapeHtml(version.status) + '">' + escapeHtml(version.status) + '</em>' + (version.status === 'draft' && (version.manifest_url || version.archive_url) ? '<button class="btn-secondary primary" onclick="publishAdminVersion(\'' + escapeHtml(version.$id) + '\')">Publicar</button>' : '') + '</article>').join('') || adminEmpty('Sin versiones'))
+    if (panel === 'content') body = '<div class="admin-project-panel-head"><div><strong>Contenido administrado</strong><span>' + Number(item.file_count || 0) + ' archivos</span></div><button class="btn-secondary primary" onclick="editExistingAdminProject(\'' + id + '\'); setAdminProjectStep(\'content\')">Modificar contenido</button></div><div class="admin-file-list">' + ((item.files || []).map((file) => '<article class="admin-file-row"><div><strong>' + escapeHtml(file.path.split('/').pop()) + '</strong><span>' + escapeHtml(file.path) + ' · ' + formatDownloadBytes(file.size || 0) + '</span></div><span>' + escapeHtml(adminFileCategoryLabel(file.kind)) + '</span><span class="admin-file-state ready">SHA-256</span></article>').join('') || adminEmpty('Sin archivos publicados')) + '</div>'
+    if (panel === 'codes') body = '<form class="admin-inline-code-form" onsubmit="createAdminProjectCode(event,\'' + id + '\')"><input name="label" maxlength="100" placeholder="Etiqueta"><input name="code" type="password" minlength="8" maxlength="128" required placeholder="Código nuevo"><input name="maxUses" type="number" min="0" placeholder="Usos"><button class="btn-secondary primary">Crear</button></form>' + ((item.codes || []).map((code) => '<article class="admin-version-row"><div><strong>' + escapeHtml(code.label || 'Código') + '</strong><span>' + Number(code.use_count || 0) + ' usos' + (code.max_uses != null ? ' / ' + Number(code.max_uses) : '') + '</span></div><em data-state="' + escapeHtml(code.status) + '">' + escapeHtml(code.status) + '</em>' + (code.status === 'active' ? '<button class="icon-button" onclick="revokeAdminAccessCode(\'' + escapeHtml(code.$id) + '\')">×</button>' : '') + '</article>').join('') || adminEmpty('Sin códigos'))
+    if (panel === 'history') body = ((item.history || []).map((event) => '<article class="admin-audit-row"><strong>' + escapeHtml(event.action) + '</strong><span>' + escapeHtml(event.created_at || '') + '</span></article>').join('') || adminEmpty('Sin actividad registrada'))
+    adminEditor.innerHTML = '<div class="admin-project-detail"><header><div><span class="eyebrow">Instancia</span><h3>' + escapeHtml(item.name || 'Sin nombre') + '</h3><p>' + escapeHtml(item.summary || 'Sin descripción') + '</p></div><span class="admin-access-badge" data-state="authorized">' + escapeHtml(item.visibility || 'draft') + '</span></header><nav class="admin-project-subnav">' + tabs + '</nav><section class="admin-project-panel">' + body + '</section></div>'
+}
+
+window.createAdminProjectCode = function(event, projectId) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    runAdminAction('access-code.create', { resource: 'access_code', data: { projectId, label: form.get('label'), code: form.get('code'), maxUses: form.get('maxUses') ? Number(form.get('maxUses')) : null } })
+    event.currentTarget.querySelector('[name="code"]').value = ''
+}
+
+window.selectAdminResource = function(resourceId) {
+    const item = (adminState.items || []).find((entry) => String(entry.$id || entry.id) === String(resourceId))
+    if (!item || !adminEditor) return
+    const id = escapeHtml(item.$id || item.id || '')
+    const detail = '<div class="admin-resource-detail"><span>' + escapeHtml(activeAdminView) + '</span><h3>' + escapeHtml(adminItemTitle(item)) + '</h3><pre>' + escapeHtml(JSON.stringify(item, null, 2)) + '</pre></div>'
+    if (activeAdminView === 'projects') {
+        window.selectAdminProjectPanel(resourceId, 'info')
+        return
+    }
+    if (activeAdminView === 'news') {
+        window.openAdminNewsEditor(resourceId)
+        return
+    }
+    if (activeAdminView === 'users') {
+        const nextStatus = item.status === 'suspended' ? 'active' : 'suspended'
+        adminEditor.innerHTML = detail + '<button class="btn-secondary' + (nextStatus === 'suspended' ? ' danger' : ' primary') + '" onclick="changeAdminUserStatus(\'' + id + '\', \'' + nextStatus + '\')">' + (nextStatus === 'suspended' ? 'Suspender usuario' : 'Reactivar usuario') + '</button>'
+    } else if (activeAdminView === 'reports') {
+        adminEditor.innerHTML = detail + '<div class="admin-detail-actions"><button class="btn-secondary" onclick="changeAdminReportStatus(\'' + id + '\', \'reviewing\')">En revisión</button><button class="btn-secondary primary" onclick="changeAdminReportStatus(\'' + id + '\', \'resolved\')">Resolver</button><button class="btn-secondary danger" onclick="changeAdminReportStatus(\'' + id + '\', \'dismissed\')">Descartar</button></div>'
+    } else if (activeAdminView === 'codes' && item.status === 'active') {
+        adminEditor.innerHTML = detail + '<button class="btn-secondary danger" onclick="revokeAdminAccessCode(\'' + id + '\')">Revocar código</button>'
+    } else {
+        adminEditor.innerHTML = detail
+    }
+}
+
+window.changeAdminUserStatus = function(targetId, status) {
+    runAdminAction('user.status', { targetId, resource: 'user', data: { status } })
+}
+
+window.changeAdminReportStatus = function(targetId, status) {
+    runAdminAction('report.status', { targetId, resource: 'report', data: { status } })
+}
+
+window.revokeAdminVersion = function(targetId) {
+    runAdminAction('version.revoke', { targetId, resource: 'version', data: {} })
+}
+
+window.revokeAdminAccessCode = function(targetId) {
+    runAdminAction('access-code.revoke', { targetId, resource: 'access_code', data: {} })
+}
+
+window.createAdminProject = function(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    runAdminAction('project.create', { resource: 'project', data: { slug: form.get('slug'), name: form.get('name'), summary: form.get('summary'), visibility: form.get('visibility'), requiresCode: form.get('requiresCode') === 'on' } })
+}
+
+window.createAdminVersion = function(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    runAdminAction('version.create', { resource: 'version', data: { projectId: form.get('projectId'), version: form.get('version'), minecraftVersion: form.get('minecraftVersion'), loader: form.get('loader'), loaderVersion: form.get('loaderVersion'), manifestFileId: form.get('manifestFileId'), changelog: form.get('changelog') } })
+}
+
+window.createAdminVersionForProject = function(event, projectId) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    runAdminAction('version.create', { resource: 'version', data: { projectId, version: form.get('version'), minecraftVersion: form.get('minecraftVersion'), loader: form.get('loader'), loaderVersion: form.get('loaderVersion'), manifestFileId: form.get('manifestFileId'), changelog: form.get('changelog') } })
+}
+
+window.publishAdminVersion = function(targetId) {
+    if (!window.confirm('¿Publicar esta versión y convertirla en la versión actual del proyecto?')) return
+    runAdminAction('version.publish', { targetId, resource: 'version', data: {} })
+}
+
+window.createAdminNews = function(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    runAdminAction('news.create', { resource: 'news', data: { slug: form.get('slug'), title: form.get('title'), body: form.get('body'), status: form.get('status') } })
+}
+
+window.createAdminAccessCode = function(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    runAdminAction('access-code.create', { resource: 'access_code', data: { projectId: form.get('projectId'), label: form.get('label'), code: form.get('code'), maxUses: form.get('maxUses') ? Number(form.get('maxUses')) : null } })
+    event.currentTarget.querySelector('[name="code"]').value = ''
+}
 }
 
 function renderDownloadCenter(data = {}) {
@@ -2516,6 +3339,46 @@ ipcRenderer.on('launcher-update-available', (event, update) => {
     renderLauncherUpdate(update)
 })
 ipcRenderer.on('diagnostic-report', (event, data = {}) => { renderDiagnosticReport(data) })
+ipcRenderer.on('backend-readiness', (event, data = {}) => { renderBackendReadiness(data) })
+ipcRenderer.on('social-state', (event, data = {}) => { renderSocialState(data) })
+ipcRenderer.on('social-action-result', (event, data = {}) => {
+    if (data.ok) {
+        const result = data.result || data
+        if (result.action === 'conversation.open' && result.conversationId) {
+            socialState.activeConversation = { conversationId: result.conversationId, title: 'Conversación privada', messages: result.messages || [] }
+            selectedSocialTarget = result.conversationId
+            activeSocialView = 'messages'
+            renderSocialState(socialState)
+        } else if (result.action === 'message.send' && result.message) {
+            const active = socialState.activeConversation
+            if (active?.conversationId === result.message.conversation_id) active.messages = [...(active.messages || []), result.message]
+            renderSocialDetail()
+        } else if (result.users) {
+            socialState.searchResults = result.users
+            renderSocialState(socialState)
+        }
+        showToast(data.message || 'Acción social completada.', 'success')
+        ipcRenderer.send('request-social-state')
+    } else {
+        showToast(data.message || 'La acción social todavía no está disponible.', data.code === 'invalid_request' ? 'error' : 'info')
+    }
+})
+ipcRenderer.on('minecraft-defaults-saved', (event, data = {}) => {
+    if (!data.ok) return showToast(data.message || 'No se pudieron aplicar los ajustes de Minecraft.', 'error')
+    minecraftDefaults = { ...DEFAULT_MINECRAFT_DEFAULTS, ...(data.settings || {}) }
+    localStorage.setItem('obsidian.minecraftDefaults', JSON.stringify(minecraftDefaults))
+    renderMinecraftDefaultSettings(minecraftDefaults)
+    const count = Number(data.appliedInstances || 0)
+    showToast(count
+        ? `Ajustes guardados y aplicados a ${count} instancia${count === 1 ? '' : 's'}.`
+        : 'Ajustes guardados; se aplicarán al iniciar cada modpack.', 'success')
+})
+ipcRenderer.on('ram-updated', (event, data = {}) => {
+    const ramGB = Math.max(2, Number(data.ramGB) || 4)
+    if (ramSlider) ramSlider.value = String(ramGB)
+    if (ramValue) ramValue.innerText = String(ramGB)
+    localStorage.setItem('obsidian.ram', String(ramGB))
+})
 ipcRenderer.on('download-center-update', (event, data = {}) => { renderDownloadCenter(data) })
 
 ipcRenderer.on('launcher-update-download-started', () => {
@@ -2554,7 +3417,8 @@ ipcRenderer.on('launcher-update-error', (event, data = {}) => {
 
 ipcRenderer.on('launcher-update-current', (event, update) => {
     activeLauncherUpdate = update
-    const version = update?.current_version ? 'v' + update.current_version : ''
+    const visibleVersion = update?.current_display_version || update?.current_version || ''
+    const version = visibleVersion ? 'v' + visibleVersion : ''
     if (launcherCurrentVersion && update?.current_version) launcherCurrentVersion.innerText = version
     if (launcherVersionState) launcherVersionState.innerText = currentLanguage === 'en' ? 'Up to date' : 'Actualizado'
     showToast(currentLanguage === 'en' ? 'Launcher is up to date ' + version + '.' : 'Launcher actualizado ' + version + '.')
@@ -2769,7 +3633,8 @@ ipcRenderer.on('access-check-delayed', (event, data = {}) => {
 ipcRenderer.on('access-denied', (event, data = {}) => {
     if (!finishAccessRequest(data)) return
     setHeroAccess('Acceso restringido', 'locked')
-    setLaunchStatus('Introduce una clave o vincula Discord')
+    setLaunchStatus(data.message || 'Introduce una clave válida o vincula Discord')
+    if (data.message) showToast(data.message, data.code === 'code_backend_unavailable' ? 'info' : 'error')
     renderHeroDetails(selectedProject)
     setAccessPendingButtonState()
     pendingCardAction = null
@@ -2828,6 +3693,7 @@ ipcRenderer.on('minecraft-profile', (event, profile) => {
     if (appearanceModal?.classList.contains('open') && !appearanceOperation.loading) renderAppearanceManager(profile)
     previewSkin()
     renderServiceStatus()
+    ipcRenderer.send('request-social-state')
 })
 
 ipcRenderer.on('playtime-stats', (event, projects) => {
@@ -2861,8 +3727,8 @@ ipcRenderer.on('progress', (event, percent) => { const safe = Math.max(0, Math.m
 setButtonState()
 renderServiceStatus()
 try { renderMinecraftDefaultSettings(JSON.parse(localStorage.getItem('obsidian.minecraftDefaults') || 'null') || DEFAULT_MINECRAFT_DEFAULTS) } catch (err) { renderMinecraftDefaultSettings(DEFAULT_MINECRAFT_DEFAULTS) }
+applyLanguage(currentLanguage)
 initIntro()
-initOnboarding()
 const savedRam = localStorage.getItem('obsidian.ram') || '4'
 ramSlider.value = savedRam
 updateRamValue(savedRam)
@@ -2871,6 +3737,12 @@ ipcRenderer.send('get-playtime')
 ipcRenderer.send('get-launcher-version')
 ipcRenderer.send('get-system-info')
 ipcRenderer.send('request-diagnostic-report') // request-diagnostic-report-initial
+ipcRenderer.send('request-backend-readiness')
+ipcRenderer.send('request-social-state')
+
+setInterval(() => {
+    if (socialState.available && document.visibilityState === 'visible') ipcRenderer.send('request-social-state')
+}, 20000)
 
 document.getElementById('code-input')?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') window.enviarCodigo()

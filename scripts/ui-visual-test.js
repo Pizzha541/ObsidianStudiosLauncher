@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require('electron')
+const { app, BrowserWindow, clipboard, ipcMain } = require('electron')
 const fs = require('fs')
 const path = require('path')
 
@@ -8,12 +8,23 @@ const screenshotPath = path.join(outputDir, 'instances-qa.png')
 const filtersScreenshotPath = path.join(outputDir, 'instances-filters-qa.png')
 const compactScreenshotPath = path.join(outputDir, 'instances-compact-qa.png')
 const settingsScreenshotPath = path.join(outputDir, 'settings-qa.png')
+const socialScreenshotPath = path.join(outputDir, 'social-qa.png')
 const reportPath = path.join(outputDir, 'instances-qa.json')
 const content = JSON.parse(fs.readFileSync(path.join(root, 'content', 'launcher-content.json'), 'utf8'))
+const supportFixture = '**Obsidian Studios Launcher — Soporte**\n\n💻 **PC:** Windows 11\n⚙️ **CPU:** AMD Ryzen\n🎮 **GPU:** NVIDIA\n🧠 **RAM:** 16 GB\n☕ **Java:** Java 21\n📦 **Minecraft:** v1.21.8\n🟡 **Estado:** Hay elementos por revisar\n⚠️ **Problema:** Acceso privado pendiente'
 
 app.commandLine.appendSwitch('disable-gpu')
 
+ipcMain.handle('copy-text', (event, payload = {}) => {
+    const text = String(payload.text || '')
+    if (!text) return { ok: false, error: 'Sin contenido' }
+    clipboard.writeText(text)
+    return { ok: clipboard.readText() === text, characters: text.length }
+})
+ipcMain.handle('refresh-catalog-now', () => ({ ok: true, source: 'appwrite', projects: content.projects.length, news: content.news.length, refreshedAt: new Date().toISOString() }))
+
 app.whenReady().then(async () => {
+    const previousClipboard = clipboard.readText()
     fs.mkdirSync(outputDir, { recursive: true })
     fs.writeFileSync(reportPath, JSON.stringify({ status: 'starting' }, null, 2))
     const win = new BrowserWindow({
@@ -39,6 +50,8 @@ app.whenReady().then(async () => {
     const projects = content.projects.map((project, index) => ({
         ...project,
         bg_image: project.image,
+        requires_code: Boolean(project.access?.requires_code),
+        discord_role_id: project.access?.role_id || '',
         isInstalled: index === 0,
         isUpdateAvailable: index === 1
     }))
@@ -50,7 +63,7 @@ app.whenReady().then(async () => {
     }))
     win.webContents.send('all-servers-info', projects)
     win.webContents.send('content-news', news)
-    win.webContents.send('launcher-version', { version: '1.1.0' })
+    win.webContents.send('launcher-version', { version: '1.1.01', technical_version: '1.1.1' })
     win.webContents.send('minecraft-profile', { mode: 'premium', username: 'Martin' })
     win.webContents.send('diagnostic-report', {
         rows: [
@@ -63,15 +76,39 @@ app.whenReady().then(async () => {
             { key: 'Cuenta Microsoft', value: 'Martin', state: 'ok' },
             { key: 'Acceso privado', value: 'Pendiente de comprobar', state: 'warn' }
         ],
-        report: 'Informe de prueba visual'
+        report: supportFixture
+    })
+    win.webContents.send('backend-readiness', {
+        state: 'online',
+        enabled: true,
+        connection: 'verified',
+        title: 'Servicios conectados',
+        description: 'Appwrite respondió correctamente y la configuración local coincide con los privilegios mínimos.',
+        checked_at: new Date().toISOString(),
+        rows: [
+            { key: 'Conexión Appwrite', value: 'API disponible y verificada', state: 'ok' },
+            { key: 'Esquema local', value: '20 tablas definidas', state: 'ok' },
+            { key: 'Obsidian API', value: 'Activa; HTTP autenticado', state: 'ok' },
+            { key: 'Tareas automáticas', value: 'Bloqueadas; sin triggers ni scopes', state: 'ok' },
+            { key: 'Privilegios', value: '5 scopes mínimos; sin claves en el cliente', state: 'ok' },
+            { key: 'Archivos', value: 'Bucket privado; límite documentado de 50 MB', state: 'ok' }
+        ]
+    })
+    win.webContents.send('social-state', {
+        available: true,
+        reason: '',
+        profile: { minecraftName: 'Martin', minecraftUuid: '0123456789abcdef0123456789abcdef', verified: true },
+        presence: 'offline',
+        friends: [], incomingRequests: [], outgoingRequests: [], blockedUsers: [], notifications: [], conversations: [],
+        capabilities: { search: true, requests: true, presence: true, blocks: true, chat: true }
     })
     await new Promise((resolve) => setTimeout(resolve, 500))
 
+    const introPresent = await win.webContents.executeJavaScript(`Boolean(document.getElementById('intro-overlay') && document.getElementById('intro-video'))`)
+    if (!introPresent) throw new Error('La introducción original debe conservarse.')
+    await win.webContents.executeJavaScript(`document.getElementById('intro-overlay')?.classList.add('hidden')`)
+
     const layout = await win.webContents.executeJavaScript(`(() => {
-        const intro = document.getElementById('intro-overlay');
-        const onboarding = document.getElementById('onboarding-modal');
-        if (intro) intro.style.display = 'none';
-        if (onboarding) onboarding.style.display = 'none';
         const view = document.getElementById('view-home');
         const feature = document.getElementById('hero-panel');
         const rect = (node) => {
@@ -86,12 +123,43 @@ app.whenReady().then(async () => {
             cards: document.querySelectorAll('#instance-grid .card').length,
             cardActions: document.querySelectorAll('#instance-grid .card-actions').length,
             services: document.querySelectorAll('#service-strip > span').length,
-            navItems: document.querySelectorAll('.nav-list .nav-item').length
+            navItems: document.querySelectorAll('.nav-list .nav-item').length,
+            guideOverlays: document.querySelectorAll('[data-startup-guide], #startup-guide, #guide-overlay').length
         };
     })()`)
 
-    if (!layout.active || layout.horizontalOverflow || layout.cards < 3 || layout.cardActions !== layout.cards || layout.services !== 3 || layout.navItems !== 4) {
+    if (!layout.active || layout.horizontalOverflow || layout.cards < 3 || layout.cardActions !== layout.cards || layout.services !== 3 || layout.navItems !== 5 || layout.guideOverlays !== 0) {
         throw new Error(`Fallo visual de Instancias: ${JSON.stringify(layout)}`)
+    }
+    const catalogRefresh = await win.webContents.executeJavaScript(`(async () => {
+        const result = await window.refreshCatalog();
+        const button = document.getElementById('catalog-refresh-button');
+        return {
+            ok: result?.ok === true,
+            source: result?.source,
+            enabledAgain: button?.disabled === false,
+            loadingCleared: button?.classList.contains('is-loading') === false
+        };
+    })()`)
+    if (!catalogRefresh.ok || catalogRefresh.source !== 'appwrite' || !catalogRefresh.enabledAgain || !catalogRefresh.loadingCleared) {
+        throw new Error(`Fallo del refresco manual del catálogo: ${JSON.stringify(catalogRefresh)}`)
+    }
+    const privateProject = projects.find((project) => project.requires_code)
+    const privateAccessLayout = await win.webContents.executeJavaScript(`(() => {
+        const card = document.querySelector('[data-server-id="${privateProject?.id || ''}"]');
+        card?.click();
+        const codeBox = document.getElementById('access-code-box');
+        const roleButton = document.getElementById('access-role-button');
+        return {
+            selected: card?.classList.contains('active') === true,
+            codeVisible: codeBox ? getComputedStyle(codeBox).display !== 'none' : false,
+            roleVisible: roleButton ? getComputedStyle(roleButton).display !== 'none' : false,
+            passwordType: document.getElementById('code-input')?.type,
+            help: document.getElementById('access-help')?.textContent
+        };
+    })()`)
+    if (!privateAccessLayout.selected || !privateAccessLayout.codeVisible || !privateAccessLayout.roleVisible || privateAccessLayout.passwordType !== 'password' || !privateAccessLayout.help.includes('clave')) {
+        throw new Error(`Fallo del acceso privado híbrido: ${JSON.stringify(privateAccessLayout)}`)
     }
     const image = await win.webContents.capturePage()
     fs.writeFileSync(screenshotPath, image.toPNG())
@@ -189,21 +257,131 @@ app.whenReady().then(async () => {
     if (!interactions.activeViews.every(Boolean) || !interactions.consoleOpens || !interactions.downloadsOpen) {
         throw new Error(`Fallo de interaccion: ${JSON.stringify(interactions)}`)
     }
+    const socialLayout = await win.webContents.executeJavaScript(`(() => {
+        window.switchTab('social');
+        window.setSocialView('messages');
+        return {
+            active: document.getElementById('view-social')?.classList.contains('active') === true,
+            hub: Boolean(document.getElementById('social-hub')),
+            tabs: document.querySelectorAll('[data-social-view]').length,
+            prepared: document.getElementById('social-status')?.dataset.state,
+            chat: Boolean(document.querySelector('.social-chat-shell')),
+            composerDisabled: document.getElementById('social-message-input')?.disabled === true,
+            overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+            accountMixed: document.querySelector('#view-account #social-hub') !== null
+        };
+    })()`)
+    if (!socialLayout.active || !socialLayout.hub || socialLayout.tabs !== 6 || socialLayout.prepared !== 'online' || !socialLayout.chat || !socialLayout.composerDisabled || socialLayout.overflow || socialLayout.accountMixed) {
+        throw new Error(`Fallo visual del sistema social: ${JSON.stringify(socialLayout)}`)
+    }
+    await win.webContents.executeJavaScript(`document.getElementById('social-hub')?.scrollIntoView({ block: 'start' })`)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    const socialImage = await win.webContents.capturePage()
+    fs.writeFileSync(socialScreenshotPath, socialImage.toPNG())
+    const adminRemovedLayout = await win.webContents.executeJavaScript(`({
+        tab: Boolean(document.getElementById('tab-admin')),
+        view: Boolean(document.getElementById('view-admin')),
+        entry: Boolean(document.getElementById('admin-entry'))
+    })`)
+    if (adminRemovedLayout.tab || adminRemovedLayout.view || adminRemovedLayout.entry) throw new Error(`Administración continúa visible: ${JSON.stringify(adminRemovedLayout)}`)
+    if (false) {
+    win.webContents.send('admin-state', { available: true, authorized: true, reason: '', counts: { users: 2, projects: 3, versions: 4, pendingReports: 1, news: 4, activeCodes: 1 }, items: [{ $id: 'project-1', slug: 'la-tierra-de-nadie', name: 'La Tierra de Nadie', summary: 'SMP con mods y amigos.', visibility: 'private', status: 'active', current_version_id: 'version-1', requires_code: true }], capabilities: { users: true, moderation: true, projects: true, versions: true, news: true, codes: true, audit: true } })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const adminLayout = await win.webContents.executeJavaScript(`(() => {
+        window.switchTab('admin');
+        window.setAdminView('projects');
+        window.openAdminProjectCreator();
+        const nameInput = document.querySelector('.admin-project-editor [name="name"]');
+        if (nameInput) nameInput.value = 'Cambio sin guardar';
+        const originalConfirm = window.confirm;
+        window.confirm = () => false;
+        const cancelReset = window.resetAdminProjectEditor();
+        const preservedName = document.querySelector('.admin-project-editor [name="name"]')?.value;
+        window.confirm = () => true;
+        const acceptedReset = window.resetAdminProjectEditor();
+        window.confirm = originalConfirm;
+        return {
+            entry: Boolean(document.getElementById('admin-entry')),
+            tabs: document.querySelectorAll('[data-admin-view]').length,
+            badge: document.getElementById('admin-access-badge')?.textContent,
+            navVisible: document.getElementById('tab-admin')?.hidden === false,
+            active: document.getElementById('view-admin')?.classList.contains('active') === true,
+            creator: Boolean(document.querySelector('.admin-project-editor')),
+            steps: document.querySelectorAll('.admin-wizard-steps button').length,
+            createButton: document.getElementById('admin-primary-action')?.hidden === false,
+            newModpackButton: Array.from(document.querySelectorAll('.admin-editor-header-actions button')).some((button) => button.textContent.trim() === 'Nuevo modpack'),
+            resetProtection: cancelReset === false && preservedName === 'Cambio sin guardar' && acceptedReset === true && document.querySelector('.admin-project-editor [name="name"]')?.value === '',
+            versionsIntegrated: document.querySelector('[data-admin-view="versions"]') === null,
+            overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth
+        };
+    })()`)
+    if (!adminLayout.entry || adminLayout.tabs !== 7 || adminLayout.badge !== 'Autorizado' || !adminLayout.navVisible || !adminLayout.active || !adminLayout.creator || adminLayout.steps !== 4 || !adminLayout.createButton || !adminLayout.newModpackButton || !adminLayout.resetProtection || !adminLayout.versionsIntegrated || adminLayout.overflow) {
+        throw new Error(`Fallo de la sección administrativa protegida: ${JSON.stringify(adminLayout)}`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    const adminImage = await win.webContents.capturePage()
+    fs.writeFileSync(adminScreenshotPath, adminImage.toPNG())
+    win.webContents.send('admin-action-result', { ok: true, result: { items: [{ $id: 'news-qa', slug: 'noticia-qa', title: 'Actualización de Obsidian', excerpt: 'Resumen visible en el Launcher.', body: '# Novedades\n\n**Mejoras** de estabilidad.\n\n- Catálogo actualizado\n- Descargas verificadas', category: 'launcher', image_url: '', tags_json: '["launcher","qa"]', action_json: null, featured: true, priority: 10, status: 'draft', publish_at: null }] } })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const adminNewsLayout = await win.webContents.executeJavaScript(`(() => {
+        window.setAdminView('news');
+        window.selectAdminResource('news-qa');
+        const editor = document.querySelector('.admin-news-editor');
+        window.toggleAdminNewsPreview(true);
+        return {
+            editor: Boolean(editor),
+            filters: document.querySelectorAll('.admin-news-filters button').length,
+            fields: editor?.querySelectorAll('input, textarea, select').length || 0,
+            preview: Boolean(document.querySelector('.admin-news-preview')),
+            heading: document.querySelector('.admin-news-preview h2')?.textContent,
+            featured: document.querySelector('.admin-resource-row span')?.textContent.includes('DESTACADA') === true,
+            overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth
+        };
+    })()`)
+    if (!adminNewsLayout.editor || adminNewsLayout.filters !== 5 || adminNewsLayout.fields < 12 || !adminNewsLayout.preview || adminNewsLayout.heading !== 'Actualización de Obsidian' || !adminNewsLayout.featured || adminNewsLayout.overflow) throw new Error(`Fallo del editor de Noticias: ${JSON.stringify(adminNewsLayout)}`)
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    const adminNewsImage = await win.webContents.capturePage()
+    fs.writeFileSync(adminNewsScreenshotPath, adminNewsImage.toPNG())
+    }
     const diagnosticLayout = await win.webContents.executeJavaScript(`(() => {
         window.switchTab('settings');
+        const diagnosticCard = document.querySelector('.diagnostic-card');
+        const backendCard = document.querySelector('.backend-readiness-card');
+        const initiallyCompact = getComputedStyle(document.getElementById('diagnostic-grid')).display === 'none' && getComputedStyle(document.getElementById('backend-readiness-grid')).display === 'none';
+        window.toggleSupportPanel('diagnostic');
+        window.toggleSupportPanel('backend');
         return {
             rows: document.querySelectorAll('#diagnostic-grid .diagnostic-row').length,
             icons: document.querySelectorAll('#diagnostic-grid .diagnostic-state-icon').length,
-            consoleButton: Boolean(document.querySelector('.diagnostic-actions button[onclick="openConsoleWindow()"]'))
+            consoleButton: Boolean(document.querySelector('.diagnostic-actions button[onclick="openConsoleWindow()"]')),
+            backendRows: document.querySelectorAll('#backend-readiness-grid .backend-readiness-row').length,
+            backendState: document.getElementById('backend-readiness-badge')?.dataset.state,
+            backendTitle: document.getElementById('backend-readiness-title')?.textContent,
+            initiallyCompact,
+            diagnosticExpanded: diagnosticCard?.classList.contains('expanded') === true,
+            backendExpanded: backendCard?.classList.contains('expanded') === true
         };
     })()`)
-    if (diagnosticLayout.rows !== 8 || diagnosticLayout.icons !== 8 || !diagnosticLayout.consoleButton) {
+    if (diagnosticLayout.rows !== 8 || diagnosticLayout.icons !== 8 || !diagnosticLayout.consoleButton || diagnosticLayout.backendRows !== 6 || diagnosticLayout.backendState !== 'online' || !diagnosticLayout.backendTitle.includes('conectados') || !diagnosticLayout.initiallyCompact || !diagnosticLayout.diagnosticExpanded || !diagnosticLayout.backendExpanded) {
         throw new Error(`Fallo visual del diagnóstico: ${JSON.stringify(diagnosticLayout)}`)
     }
+    await win.webContents.executeJavaScript(`window.copyDiagnosticReport()`)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const clipboardValue = clipboard.readText()
+    const clipboardTest = {
+        copied: clipboardValue === supportFixture,
+        markdown: clipboardValue.includes('**Obsidian Studios Launcher — Soporte**') && clipboardValue.includes('**Problema:**'),
+        emoji: clipboardValue.includes('💻') && clipboardValue.includes('🟡'),
+        compact: clipboardValue.length < 1900 && !clipboardValue.includes('Electron') && !clipboardValue.includes('Almacenamiento'),
+        value: clipboardValue
+    }
+    clipboard.writeText(previousClipboard)
+    if (!clipboardTest.copied || !clipboardTest.markdown || !clipboardTest.emoji || !clipboardTest.compact) throw new Error(`Fallo real del portapapeles: ${JSON.stringify(clipboardTest)}`)
+    await win.webContents.executeJavaScript(`window.toggleSupportPanel('diagnostic'); window.toggleSupportPanel('backend');`)
     await new Promise((resolve) => setTimeout(resolve, 250))
     const settingsImage = await win.webContents.capturePage()
     fs.writeFileSync(settingsScreenshotPath, settingsImage.toPNG())
-    const report = { ...layout, actionButtons: { ...actionButtons, installingLabel, stopState, playState }, filterLayout, compactLayout, interactions, diagnosticLayout, screenshot: screenshotPath, filtersScreenshot: filtersScreenshotPath, compactScreenshot: compactScreenshotPath, settingsScreenshot: settingsScreenshotPath }
+    const report = { ...layout, catalogRefresh, privateAccessLayout, adminRemovedLayout, actionButtons: { ...actionButtons, installingLabel, stopState, playState }, filterLayout, compactLayout, interactions, socialLayout, diagnosticLayout, clipboardTest: { copied: clipboardTest.copied, markdown: clipboardTest.markdown, emoji: clipboardTest.emoji, compact: clipboardTest.compact }, screenshot: screenshotPath, filtersScreenshot: filtersScreenshotPath, compactScreenshot: compactScreenshotPath, socialScreenshot: socialScreenshotPath, settingsScreenshot: settingsScreenshotPath }
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2))
     console.log(JSON.stringify(report, null, 2))
     win.destroy()

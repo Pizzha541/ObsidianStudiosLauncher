@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.01 (internamente 1.1.1) - 2026-12-02
+
+- Eliminada por completo la guía de inicio; el Launcher vuelve a abrir directamente su interfaz principal.
+- El informe de soporte se redujo a un único mensaje compacto para Discord, sin almacenamiento, versiones internas, Electron ni detalles extensos.
+- Implementadas localmente las operaciones reales de amistades, bloqueos, presencia, conversaciones, mensajes e historial sobre Appwrite.
+- Retirado Obsidian Control de la interfaz y de los canales IPC del Launcher; su contexto técnico se conserva sin borrar datos ni infraestructura remota.
+- Restaurado el flujo de acceso híbrido por código o Discord; los códigos se validan con `scrypt` y salt en la Function, nunca desde el catálogo público.
+- Añadido el contrato local de Appwrite con endpoint e identificadores publicos, desactivado hasta configurar tablas y Functions.
+- Añadido el manifiesto de instancia por archivos administrados con tamaño y SHA-256.
+- Añadido un motor v2 que valida rutas, preserva cambios del usuario, prepara descargas en staging y revierte aplicaciones fallidas.
+- El catalogo acepta de forma compatible un manifiesto v2 verificable sin retirar los paquetes ZIP y MRPACK existentes.
+- Preparadas y compiladas `obsidian-api` y `obsidian-jobs` con pruebas unitarias de autenticación, origen, límites y mínimo privilegio.
+- Añadido en Ajustes un panel de Servicios y backend que informa el estado local real sin simular conexión con Appwrite.
+- `obsidian-api` queda disponible para catálogo, identidad y funciones sociales; `obsidian-jobs` permanece desactivada, sin eventos ni horarios.
+- Añadido el primer hub de Obsidian Social dentro de Cuenta: amigos, solicitudes, búsqueda, bloqueos, presencia y diseño de chat privado, con estado explícitamente desconectado mientras Appwrite siga inactivo.
+- Soporte y Servicios ahora usan resúmenes compactos con detalles bajo demanda.
+- El portapapeles usa IPC nativo de Electron, confirma la escritura en Windows y muestra errores reales.
+- El informe para soporte incluye sistema, CPU, GPU, RAM, arquitectura, pantalla, almacenamiento, Electron, Minecraft, servicios y errores recientes redactados.
+
 ## 1.1.0 - 2026-11-25
 
 ### Nuevo

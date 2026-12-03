@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "principle": "deny-by-default",
+  "functions": {
+    "obsidian-api": {
+      "creation_scopes": [
+        "users.read",
+        "users.write",
+        "sessions.write",
+        "rows.read",
+        "rows.write"
+      ],
+      "activation_scopes": [
+        "users.read",
+        "users.write",
+        "sessions.write",
+        "rows.read",
+        "rows.write"
+      ],
+      "deferred_scopes": [
+        "files.read",
+        "files.write"
+      ],
+      "forbidden_scopes": [
+        "databases.read",
+        "databases.write",
+        "tables.read",
+        "tables.write",
+        "columns.read",
+        "columns.write",
+        "indexes.read",
+        "indexes.write",
+        "buckets.read",
+        "buckets.write",
+        "keys.read",
+        "keys.write",
+        "functions.read",
+        "functions.write",
+        "sessions.read",
+        "teams.read",
+        "teams.write"
+      ],
+      "execute_on_create": ["any"],
+      "execute_on_activation": ["any"],
+      "allowed_triggers": ["http"],
+      "table_access": {
+        "profiles": ["read", "create", "update"],
+        "identity_links": ["read", "create", "update", "delete"],
+        "admin_roles": ["read", "create", "update"],
+        "projects": ["read", "create", "update", "delete"],
+        "project_versions": ["read", "create", "update", "delete"],
+        "project_files": ["read", "create", "update", "delete", "delete_draft_only"],
+        "access_codes": ["read", "create", "update", "delete"],
+        "entitlements": ["read", "create", "update", "delete"],
+        "news": ["read", "create", "update", "delete"],
+        "friend_requests": ["read", "create", "update"],
+        "friendships": ["read", "create", "delete"],
+        "blocks": ["read", "create", "delete"],
+        "conversations": ["read", "create", "update"],
+        "conversation_members": ["read", "create", "update", "delete"],
+        "messages": ["read", "create", "update"],
+        "presence": ["read", "create", "update"],
+        "reports": ["read", "create", "update"],
+        "rate_limits": ["read", "create", "update"],
+        "audit_events": ["read", "create"],
+        "publication_jobs": ["read", "create", "update"]
+      },
+      "user_operations": ["read", "create", "update", "create_session", "create_jwt"],
+      "forbidden_operations": [
+        "delete_user",
+        "change_schema",
+        "change_bucket_configuration",
+        "create_api_key",
+        "return_access_code_hash",
+        "log_tokens_or_credentials",
+        "hard_delete_audit_events"
+      ],
+      "variables": [
+        { "name": "OBSIDIAN_BACKEND_ENABLED", "classification": "public", "required": true, "default": "true" },
+        { "name": "OBSIDIAN_DATABASE_ID", "classification": "public", "required": true, "default": "6b074352001f3578e103" },
+        { "name": "OBSIDIAN_ASSET_BUCKET_ID", "classification": "public", "required": false, "default": "6b07439400357fd50910" },
+        { "name": "OBSIDIAN_ADMIN_GUILD_ID", "classification": "public", "required": true, "default": "1308300647497601104" },
+        { "name": "OBSIDIAN_ADMIN_ROLE_ID", "classification": "public", "required": true, "default": "1408681068248174622" },
+        { "name": "OBSIDIAN_DISCORD_APPLICATION_ID", "classification": "public", "required": true, "default": "1503987372289949836" },
+        { "name": "OBSIDIAN_ALLOWED_ORIGINS", "classification": "public", "required": false, "default": "" },
+        { "name": "OBSIDIAN_MAX_BODY_BYTES", "classification": "public", "required": true, "default": "1048576" },
+        { "name": "OBSIDIAN_DISCORD_CLIENT_SECRET", "classification": "secret", "required": false, "default": null },
+        { "name": "OBSIDIAN_DISCORD_BOT_TOKEN", "classification": "secret", "required": false, "default": null },
+        { "name": "OBSIDIAN_ACCESS_CODE_PEPPER", "classification": "secret", "required": false, "default": null }
+      ]
+    },
+    "obsidian-jobs": {
+      "creation_scopes": [],
+      "activation_scopes": [
+        "rows.read",
+        "rows.write"
+      ],
+      "deferred_scopes": [],
+      "forbidden_scopes": [
+        "users.read",
+        "users.write",
+        "sessions.read",
+        "sessions.write",
+        "files.read",
+        "files.write",
+        "buckets.read",
+        "buckets.write",
+        "databases.read",
+        "databases.write",
+        "tables.read",
+        "tables.write",
+        "columns.read",
+        "columns.write",
+        "indexes.read",
+        "indexes.write",
+        "keys.read",
+        "keys.write",
+        "functions.read",
+        "functions.write"
+      ],
+      "execute_on_create": [],
+      "execute_on_activation": [],
+      "allowed_triggers": ["schedule"],
+      "table_access": {
+        "news": ["read", "update"],
+        "presence": ["read", "update"],
+        "access_codes": ["read", "update"],
+        "entitlements": ["read", "update"],
+        "rate_limits": ["read", "delete"],
+        "audit_events": ["create"]
+      },
+      "forbidden_operations": [
+        "http_execution",
+        "user_management",
+        "session_management",
+        "storage_access",
+        "project_publication",
+        "social_data_access",
+        "change_schema",
+        "change_bucket_configuration",
+        "create_api_key"
+      ],
+      "variables": [
+        { "name": "OBSIDIAN_JOBS_ENABLED", "classification": "public", "required": true, "default": "false" },
+        { "name": "OBSIDIAN_DATABASE_ID", "classification": "public", "required": true, "default": "6b074352001f3578e103" },
+        { "name": "OBSIDIAN_JOBS_BATCH_SIZE", "classification": "public", "required": true, "default": "100" },
+        { "name": "OBSIDIAN_PRESENCE_TTL_SECONDS", "classification": "public", "required": true, "default": "120" },
+        { "name": "OBSIDIAN_RATE_LIMIT_RETENTION_HOURS", "classification": "public", "required": true, "default": "24" }
+      ]
+    }
+  },
+  "appwrite_managed_context": [
+    "APPWRITE_FUNCTION_API_ENDPOINT",
+    "APPWRITE_FUNCTION_PROJECT_ID",
+    "x-appwrite-key",
+    "x-appwrite-trigger",
+    "x-appwrite-user-id",
+    "x-appwrite-user-jwt",
+    "x-appwrite-client-ip"
+  ]
+}

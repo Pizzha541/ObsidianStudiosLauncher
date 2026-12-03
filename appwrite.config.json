@@ -1,0 +1,9 @@
+{
+    "projectId": "6b074314002ecd2b64ea",
+    "endpoint": "https://nyc.cloud.appwrite.io/v1",
+    "includes": {
+        "functions": "./appwrite/functions.json",
+        "tablesDB": "./appwrite/tables-db.json",
+        "tables": "./appwrite/tables.json"
+    }
+}

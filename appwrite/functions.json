@@ -1,0 +1,60 @@
+[
+    {
+        "$id": "obsidian-api",
+        "execute": [
+            "any"
+        ],
+        "name": "Obsidian API",
+        "enabled": true,
+        "live": true,
+        "logging": true,
+        "runtime": "node-22",
+        "scopes": [
+            "users.read",
+            "users.write",
+            "sessions.write",
+            "rows.read",
+            "rows.write"
+        ],
+        "vars": [],
+        "events": [],
+        "schedule": "",
+        "interval": 0,
+        "timeout": 15,
+        "entrypoint": "src/main.js",
+        "commands": "npm ci --omit=dev",
+        "ignore": [
+            "node_modules",
+            ".git",
+            ".env",
+            ".env.*"
+        ],
+        "version": "v5",
+        "path": "../functions/obsidian-api"
+    },
+    {
+        "$id": "obsidian-jobs",
+        "execute": [],
+        "name": "Obsidian Jobs",
+        "enabled": false,
+        "live": false,
+        "logging": true,
+        "runtime": "node-22",
+        "scopes": [],
+        "vars": [],
+        "events": [],
+        "schedule": "",
+        "interval": 0,
+        "timeout": 30,
+        "entrypoint": "src/main.js",
+        "commands": "npm ci --omit=dev",
+        "ignore": [
+            "node_modules",
+            ".git",
+            ".env",
+            ".env.*"
+        ],
+        "version": "v5",
+        "path": "../functions/obsidian-jobs"
+    }
+]

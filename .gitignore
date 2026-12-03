@@ -3,6 +3,7 @@ node_modules/
 
 # Compilaciones y archivos temporales
 dist/
+dist-verify/
 tmp/
 out/
 release/
@@ -36,6 +37,9 @@ docs/*
 !docs/AUDIT-1.0.9.md
 !docs/RELEASE-1.0.9.md
 !docs/CONTENT-AUTOMATION.md
+!docs/APPWRITE-LOCAL.md
+!docs/APPWRITE-SECURITY.md
+!docs/OBSIDIAN-CONTROL-CONTEXTO.md
 
 # Recursos antiguos que no forman parte del launcher actual
 Minecraft.ttf

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "provider": "appwrite",
+  "enabled": true,
+  "endpoint": "https://nyc.cloud.appwrite.io/v1",
+  "project_id": "6b074314002ecd2b64ea",
+  "database_id": "6b074352001f3578e103",
+  "asset_bucket_id": "6b07439400357fd50910",
+  "catalog": {
+    "source": "appwrite",
+    "api_path": "/v1/catalog",
+    "news_path": "/v1/news"
+  },
+  "functions": {
+    "api": "obsidian-api",
+    "jobs": "obsidian-jobs"
+  }
+}

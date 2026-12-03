@@ -15,6 +15,8 @@ Launcher de escritorio de Obsidian Studios para instalar, administrar y ejecutar
 - Recuperacion de la instalacion anterior cuando falla una actualizacion de instancia.
 - Sesiones protegidas mediante el almacenamiento seguro de Windows.
 - Filtros por acceso/estado, orden del catalogo, diagnostico y logs persistentes.
+- Informe de soporte compacto en Markdown para Discord, copiado mediante el portapapeles nativo y redactado para no incluir secretos.
+- Backend social conectado a Appwrite con identidad Minecraft verificada y JWT corto.
 
 ## Requisitos de desarrollo
 
@@ -28,6 +30,10 @@ Launcher de escritorio de Obsidian Studios para instalar, administrar y ejecutar
 npm install
 npm run check
 npm run test:smoke
+npm run test:manifest
+npm run test:appwrite
+npm run test:functions
+npm run test:social
 npm run audit:prod
 npm start
 ```
@@ -54,12 +60,11 @@ No incluyas contrasenas, tokens ni claves privadas en el repositorio. Los campos
 - `src/assets/`: recursos que usa la interfaz.
 - `data/proyectos.json`: catalogo local de respaldo sin secretos.
 - `build/installer.nsh`: personalizacion del instalador de Windows.
-- `intro.mp4` y `intro2.mp4`: secuencias de introduccion del launcher.
 - `docs/`: auditoria y procedimiento de preparacion/publicacion de la 1.0.9.
 
-## Versión 1.1.0
+## Versión estable 1.1.01
 
-La versión pública estable es la 1.1.0. Incluye el rediseño de Instancias, navegación simplificada, acciones contextuales corregidas y la separación entre el cierre del Launcher y Minecraft.
+La versión pública se muestra como 1.1.01 y usa internamente SemVer `1.1.1`. Incorpora inventario SHA-256, actualizaciones incrementales, Social como sección independiente, soporte compacto y ajustes globales de Minecraft. El apartado Obsidian Control fue retirado de la interfaz y sus canales IPC quedaron desactivados; su contexto técnico se conserva en `docs/OBSIDIAN-CONTROL-CONTEXTO.md`. Las 20 tablas existen en `obsidian-main`; `obsidian-api` está desplegada y `obsidian-jobs` permanece desactivada porque todavía no es necesaria. El Launcher no incluye API keys ni secretos privilegiados.
 
 ## Créditos visuales
 

@@ -20,9 +20,14 @@ function validateContent(document) {
         for (const field of ['name', 'description', 'project_version', 'minecraft_version', 'loader', 'loader_version']) {
             if (!String(project[field] || '').trim()) errors.push(`${label}.${field} es obligatorio.`)
         }
-        if (!project.file || !/^https:\/\//.test(String(project.file.url || ''))) errors.push(`${label}.file.url debe ser HTTPS.`)
-        if (!Number.isSafeInteger(project.file?.size) || project.file.size <= 0) errors.push(`${label}.file.size debe ser un entero positivo.`)
-        if (!/^[a-f0-9]{64}$/i.test(String(project.file?.sha256 || ''))) errors.push(`${label}.file.sha256 debe tener 64 caracteres hexadecimales.`)
+        const manifest = project.manifest && typeof project.manifest === 'object' ? project.manifest : null
+        const hasManifestV2 = manifest?.schema_version === 2 && /^https:\/\//.test(String(manifest.url || '')) && /^[a-f0-9]{64}$/i.test(String(manifest.sha256 || ''))
+        if (!hasManifestV2 && (!project.file || !/^https:\/\//.test(String(project.file.url || '')))) errors.push(`${label} necesita file.url HTTPS o un manifest v2 verificable.`)
+        if (!hasManifestV2 && (!Number.isSafeInteger(project.file?.size) || project.file.size <= 0)) errors.push(`${label}.file.size debe ser un entero positivo.`)
+        if (!hasManifestV2 && !/^[a-f0-9]{64}$/i.test(String(project.file?.sha256 || ''))) errors.push(`${label}.file.sha256 debe tener 64 caracteres hexadecimales.`)
+        if (manifest && manifest.schema_version !== 2) errors.push(`${label}.manifest.schema_version debe ser 2.`)
+        if (manifest && !/^https:\/\//.test(String(manifest.url || ''))) errors.push(`${label}.manifest.url debe ser HTTPS.`)
+        if (manifest && !/^[a-f0-9]{64}$/i.test(String(manifest.sha256 || ''))) errors.push(`${label}.manifest.sha256 debe tener 64 caracteres hexadecimales.`)
         if (project.codigo_acceso || project.access_code || project.access?.code) errors.push(`${label} contiene una clave publica. Usa validacion por rol o un backend privado.`)
         if (project.access?.type === 'discord_role' && !/^\d{15,22}$/.test(String(project.access.role_id || ''))) errors.push(`${label}.access.role_id no es valido.`)
     }

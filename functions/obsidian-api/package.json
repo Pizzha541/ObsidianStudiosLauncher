@@ -1,0 +1,17 @@
+{
+  "name": "@obsidian-studios/api-function",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "check": "node --check src/main.js && node --check src/appwrite.js && node --check src/config.js && node --check src/security.js && node --check src/policy.js && node --check src/table-gateway.js && node --check src/repository.js && node --check src/social.js && node --check src/social-service.js && node --check src/access-service.js && node --check src/admin-service.js && node --check src/catalog-service.js && node --check src/auth-service.js && node --check src/rate-limit.js && node --check test/function.test.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "node-appwrite": "32.1.0"
+  }
+}

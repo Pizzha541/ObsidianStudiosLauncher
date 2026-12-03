@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, safeStorage } = require('electron')
+const { app, BrowserWindow, ipcMain, shell, dialog, safeStorage, clipboard, screen } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const AdmZip = require('adm-zip')
@@ -14,6 +14,13 @@ const childProcess = require('child_process')
 const { Client, Authenticator } = require('minecraft-launcher-core')
 const { Auth: MicrosoftAuth, lexicon: msmcLexicon } = require('msmc')
 const { autoUpdater } = require('electron-updater')
+const { snapshotManagedFiles } = require('./src/main/manifest-v2')
+const { loadBackendConfig } = require('./src/main/backend-config')
+const { normalizeSocialAction, createUnavailableSocialState } = require('./src/main/social-contract')
+const { normalizeAdminAction, createUnavailableAdminState } = require('./src/main/admin-contract')
+const { detectWindowsGpu, normalizeGlRenderer } = require('./src/main/hardware-info')
+const { MAX_ENTRY_BYTES, analyzeAdminArchive, analyzeAdminFiles, buildAdminManifest, diffAdminFiles, safeDownloadUrl } = require('./src/main/modpack-admin')
+const { applyKnownModSoundSettings, applyMinecraftOptionsFile, normalizeMinecraftSettings } = require('./src/main/minecraft-options')
 
 let win
 let minecraftProcess = null
@@ -45,9 +52,14 @@ let activeDownloadStream = null
 let currentDownloadPaused = false
 let currentDownloadCancelled = false
 let activeDownloadState = null
+let backendJwt = ''
+let backendJwtExpiresAt = 0
+let backendIdentity = null
+let backendAuthPromise = null
 
 const DISCORD_CLIENT_ID = '1503987372289949836'
 const DISCORD_GUILD_ID = '1515139525624725616'
+const DISPLAY_VERSION = '1.1.01'
 const CONTENT_URL = 'https://raw.githubusercontent.com/Pizzha541/ObsidianStudiosLauncher/main/content/launcher-content.json'
 const LEGACY_CONFIG_URL = 'https://gist.githubusercontent.com/Pizzha541/aec40d00b8ee727c8dfc6f8c1a778514/raw/gistfile1.txt'
 const LAUNCHER_UPDATE_URL = 'https://gist.githubusercontent.com/Pizzha541/32889023a7d8f63c93130e44197ffe6d/raw'
@@ -64,11 +76,19 @@ const MINECRAFT_PROFILE_FILE = path.join(DATA_DIR, 'minecraft-profile.json')
 const MINECRAFT_DEFAULTS_FILE = path.join(DATA_DIR, 'minecraft-defaults.json')
 const LOCAL_CONFIG_FILE = path.join(__dirname, 'data', 'proyectos.json')
 const LOCAL_CONTENT_FILE = path.join(__dirname, 'content', 'launcher-content.json')
+const BACKEND_CONFIG_FILE = path.join(__dirname, 'data', 'backend.json')
+const APPWRITE_TABLES_FILE = path.join(__dirname, 'appwrite', 'tables.json')
+const APPWRITE_FUNCTIONS_FILE = path.join(__dirname, 'appwrite', 'functions.json')
+const APPWRITE_SECURITY_FILE = path.join(__dirname, 'appwrite', 'security-policy.json')
 const CONTENT_CACHE_FILE = path.join(DATA_DIR, 'content-cache.json')
+const APPWRITE_CATALOG_CACHE_FILE = path.join(DATA_DIR, 'appwrite-catalog-cache.json')
 const LOCAL_INSTANCES_FILE = path.join(DATA_DIR, 'local-instances.json')
 const LOCAL_PACKS_DIR = path.join(DATA_DIR, 'local-packs')
 const LOCAL_IMAGES_DIR = path.join(DATA_DIR, 'local-images')
 const PROFILE_SKINS_DIR = path.join(DATA_DIR, 'profile-skins')
+const ADMIN_DRAFTS_DIR = path.join(DATA_DIR, 'admin-modpack-drafts')
+const ADMIN_GITHUB_FILE = path.join(DATA_DIR, 'admin-github.secure.json')
+const ADMIN_PUBLISH_DIR = path.join(DATA_DIR, 'admin-publish')
 const SKIN_LIBRARY_FILE = path.join(PROFILE_SKINS_DIR, 'library.json')
 const DEFAULT_SKIN_ASSETS = {
     steve: { id: 'steve', name: 'Steve', variant: 'classic', filePath: path.join(__dirname, 'src', 'assets', 'skins', 'defaults', 'steve.png') },
@@ -442,6 +462,7 @@ function normalizeLauncherUpdate(data, { silent = false } = {}) {
     return {
         latest_version: String(latestVersion).replace(/^v/i, '').trim(),
         current_version: app.getVersion(),
+        current_display_version: DISPLAY_VERSION,
         download_url: normalizedUrl,
         provider: String(source.provider || 'legacy-manifest'),
         required: source.required === true || source.force === true || source.mandatory === true,
@@ -473,6 +494,7 @@ function normalizeGitHubRelease(release) {
     return {
         latest_version: String(release.tag_name || release.name || '').replace(/^v/i, '').trim(),
         current_version: app.getVersion(),
+        current_display_version: DISPLAY_VERSION,
         download_url: String(asset.browser_download_url),
         provider: 'github-release',
         required: false,
@@ -512,6 +534,7 @@ function autoUpdaterPayload(info = {}) {
     return {
         latest_version: String(info.version || '').replace(/^v/i, ''),
         current_version: app.getVersion(),
+        current_display_version: DISPLAY_VERSION,
         download_url: 'electron-updater://download',
         provider: 'electron-updater',
         required: false,
@@ -533,7 +556,7 @@ function configureAutoUpdater() {
     })
     autoUpdater.on('update-not-available', () => {
         if (launcherUpdateCheckManual) {
-            const current = { current_version: app.getVersion(), latest_version: app.getVersion(), provider: 'electron-updater' }
+            const current = { current_version: app.getVersion(), current_display_version: DISPLAY_VERSION, latest_version: app.getVersion(), provider: 'electron-updater' }
             log(`El launcher ya esta actualizado: v${app.getVersion()}.`)
             sendToRenderer('launcher-update-current', current)
         }
@@ -777,6 +800,8 @@ function redactSensitive(value) {
         .replace(/(refresh_token["']?\s*[:=]\s*["']?)([^"',\s]+)/gi, '$1[redacted]')
         .replace(/(authorization:\s*bearer\s+)(\S+)/gi, '$1[redacted]')
         .replace(/(client_secret["']?\s*[:=]\s*["']?)([^"',\s]+)/gi, '$1[redacted]')
+        .replace(/((?:api[_-]?key|password|cookie|session|token)["']?\s*[:=]\s*["']?)([^"',\s]+)/gi, '$1[redacted]')
+        .replace(/([?&](?:code|token|key|secret)=)([^&\s]+)/gi, '$1[redacted]')
 }
 
 function readDirEntries(dirPath) {
@@ -1385,6 +1410,7 @@ function saveMicrosoftProfile(minecraftToken, refreshToken) {
     minecraftProfile = {
         mode: 'premium',
         username: auth.name,
+        uuid: String(minecraftToken.profile?.id || auth.uuid || minecraftProfile?.uuid || '').replace(/-/g, ''),
         skinUrl,
         capeUrl,
         skinAnimation: minecraftProfile?.skinAnimation || 'walk',
@@ -1427,6 +1453,7 @@ function applyMinecraftServicesProfile(profile) {
         ...minecraftProfile,
         mode: 'premium',
         username: profile?.name || minecraftProfile?.username || 'PlayerTest',
+        uuid: String(profile?.id || minecraftProfile?.uuid || '').replace(/-/g, ''),
         skinUrl: nextSkinUrl,
         activeSkinLibraryId,
         activeDefaultSkinId,
@@ -1658,10 +1685,12 @@ function normalizeProject(project, index = 0, { trustedLocal = false } = {}) {
     const isLocal = trustedLocal && Boolean(project.local || project.is_local || project.source === 'local')
     const localImagePath = isLocal ? sanitizeManagedPath(project.local_image_path || project.localImagePath, LOCAL_IMAGES_DIR) : ''
     const fileInfo = project.file && typeof project.file === 'object' ? project.file : {}
+    const manifestInfo = project.manifest && typeof project.manifest === 'object' ? project.manifest : {}
     const accessInfo = project.access && typeof project.access === 'object' ? project.access : {}
     const imageCandidate = project.bg_image || project.image || localImagePath || ''
     const expectedSize = Number(project.file_size || fileInfo.size || 0)
     const expectedSha256 = String(project.file_sha256 || fileInfo.sha256 || '').trim().toLowerCase()
+    const expectedManifestSha256 = String(project.manifest_sha256 || manifestInfo.sha256 || '').trim().toLowerCase()
 
     const normalized = {
         id: sanitizeProjectId(project.id, slugify(name, `proyecto-${index + 1}`)),
@@ -1669,6 +1698,12 @@ function normalizeProject(project, index = 0, { trustedLocal = false } = {}) {
         description: String(project.description || 'Sin descripcion disponible.').slice(0, 800),
         codigo_acceso: trustedLocal ? String(project.codigo_acceso || project.access_code || '').slice(0, 256) : '',
         access_type: String(accessInfo.type || project.access_type || '').slice(0, 40),
+        requires_code: Boolean(
+            (trustedLocal && (project.codigo_acceso || project.access_code)) ||
+            project.requires_code || accessInfo.requires_code ||
+            ['code', 'hybrid'].includes(String(accessInfo.type || project.access_type || '').toLowerCase()) ||
+            (Array.isArray(accessInfo.methods) && accessInfo.methods.includes('code'))
+        ),
         discord_guild_id: /^\d{15,22}$/.test(String(project.discord_guild_id || project.guild_id || accessInfo.guild_id || '')) ? String(project.discord_guild_id || project.guild_id || accessInfo.guild_id) : DISCORD_GUILD_ID,
         discord_role_id: /^\d{15,22}$/.test(String(project.discord_role_id || accessInfo.role_id || '')) ? String(project.discord_role_id || accessInfo.role_id) : '',
         bg_image: isLocal && localImagePath && path.resolve(imageCandidate) === localImagePath ? localImagePath : sanitizeCatalogUrl(imageCandidate),
@@ -1677,6 +1712,8 @@ function normalizeProject(project, index = 0, { trustedLocal = false } = {}) {
         file_type: String(project.file_type || fileInfo.type || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12),
         file_size: Number.isSafeInteger(expectedSize) && expectedSize > 0 ? expectedSize : 0,
         file_sha256: /^[a-f0-9]{64}$/.test(expectedSha256) ? expectedSha256 : '',
+        manifest_url: sanitizeCatalogUrl(project.manifest_url || manifestInfo.url || ''),
+        manifest_sha256: /^[a-f0-9]{64}$/.test(expectedManifestSha256) ? expectedManifestSha256 : '',
         trailer_url: sanitizeCatalogUrl(project.trailer_url || project.trailer || project.video_url || ''),
         featured: Boolean(project.featured || project.destacado || project.highlighted),
         maintenance: Boolean(project.maintenance || project.mantenimiento || project.disabled || project.no_disponible),
@@ -2305,8 +2342,11 @@ function getDiagnosticRows(project = currentProject) {
     let javaMajor = 0
     let javaPath = getManagedJavaPath(requiredJava)
     if (javaPath) javaMajor = getJavaMajor(javaPath)
-    if (!javaMajor && project) {
-        for (const candidate of getJavaCandidates(project)) {
+    if (!javaMajor) {
+        // Diagnostics must also inspect system Java before an instance is
+        // selected; otherwise a valid JDK is reported as missing on Settings.
+        const diagnosticProject = project || { minecraft_version: '1.21.1' }
+        for (const candidate of getJavaCandidates(diagnosticProject)) {
             if (candidate !== 'java' && !fs.existsSync(candidate)) continue
             javaMajor = getJavaMajor(candidate)
             if (javaMajor >= requiredJava) { javaPath = candidate; break }
@@ -2329,25 +2369,169 @@ function getDiagnosticRows(project = currentProject) {
     ]
 }
 
-function buildDiagnosticReport(project = currentProject) {
+function formatSupportBytes(value) {
+    const bytes = Number(value) || 0
+    if (bytes >= 1024 ** 4) return (bytes / 1024 ** 4).toFixed(2) + ' TB'
+    if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + ' GB'
+    if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + ' MB'
+    return Math.max(0, Math.round(bytes)) + ' B'
+}
+
+function getRecentSupportErrors(limit = 8) {
+    try {
+        if (!fs.existsSync(LOG_FILE)) return []
+        const home = os.homedir()
+        return fs.readFileSync(LOG_FILE, 'utf8')
+            .split(/\r?\n/)
+            .filter((line) => /error|fall|no se pudo|exception|rechaz|advertencia|unexpected/i.test(line))
+            .slice(-limit)
+            .map((line) => redactSupportText(line, home).slice(0, 500))
+    } catch (error) {
+        return []
+    }
+}
+
+function redactSupportText(value, home = os.homedir()) {
+    let safe = redactSensitive(value)
+    if (home) safe = safe.replaceAll(home, '[carpeta de usuario]')
+    return safe
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[correo oculto]')
+        .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, '[UUID oculto]')
+        .replace(/\b[0-9a-f]{32}\b/gi, '[UUID oculto]')
+}
+
+async function collectSupportSystemInfo() {
+    const cpu = os.cpus()?.[0]?.model?.trim() || 'No disponible'
+    let gpu = 'No disponible'
+    try {
+        const windowsGpus = detectWindowsGpu(childProcess)
+        if (windowsGpus.length) gpu = windowsGpus.join('; ')
+        else {
+            const gpuInfo = await app.getGPUInfo('basic')
+            gpu = normalizeGlRenderer(gpuInfo?.auxAttributes?.glRenderer) || 'No disponible'
+        }
+    } catch (error) {}
+
+    let display = 'No disponible'
+    try {
+        const primary = screen.getPrimaryDisplay()
+        display = `${primary.size.width}x${primary.size.height} (escala ${primary.scaleFactor || 1}x)`
+    } catch (error) {}
+
+    let storage = 'No disponible'
+    try {
+        const stats = fs.statfsSync(DATA_DIR)
+        const total = Number(stats.blocks) * Number(stats.bsize)
+        const free = Number(stats.bavail) * Number(stats.bsize)
+        storage = `${formatSupportBytes(free)} libres de ${formatSupportBytes(total)} en la unidad de datos del Launcher`
+    } catch (error) {}
+
+    return Object.freeze({
+        platform: `${os.type()} ${os.release()}${os.version ? ` (${os.version()})` : ''}`,
+        architecture: `${os.arch()} / ${process.arch}`,
+        cpu,
+        gpu,
+        totalMemory: formatSupportBytes(os.totalmem()),
+        display,
+        storage,
+        electron: process.versions.electron || 'No disponible',
+        node: process.versions.node || 'No disponible'
+    })
+}
+
+async function buildDiagnosticReport(project = currentProject) {
     const rows = getDiagnosticRows(project)
-    const state = project ? getInstanceState(project) : {}
-    const report = [
-        'Obsidian Studios Launcher - Diagnostico',
-        'Fecha: ' + new Date().toISOString(),
-        'Launcher: v' + app.getVersion(),
-        'Sistema: ' + os.platform() + ' ' + os.release() + ' ' + os.arch(),
-        'RAM sistema: ' + Math.round(os.totalmem() / 1024 / 1024 / 1024) + ' GB',
-        'Instancia: ' + (project?.name || 'Sin instancia'),
-        'Version proyecto: ' + (project?.project_version || 'N/A'),
-        'Instalada: ' + (state.isInstalled ? 'si' : 'no'),
-        'Actualizacion disponible: ' + (state.isUpdateAvailable ? 'si' : 'no'),
-        '',
-        ...rows.map((row) => row.key + ': ' + row.value + ' [' + row.state + ']'),
-        '',
-        'Nota: copia tambien la consola si el error acaba de ocurrir.'
-    ].join('\n')
-    return { rows, report }
+    const hardware = await collectSupportSystemInfo()
+    const recentErrors = getRecentSupportErrors()
+    const java = rows.find((row) => row.key === 'Java')?.value || 'No disponible'
+    const minecraftVersion = rows.find((row) => row.key === 'Versión de Minecraft')?.value || 'No disponible'
+    const relevantRows = rows.filter((row) => ['Instalación', 'Catálogo', 'Cuenta Microsoft', 'Acceso privado'].includes(row.key))
+    const problemRows = relevantRows.filter((row) => row.state !== 'ok')
+    const problem = recentErrors.at(-1) || problemRows.map((row) => `${row.key}: ${row.value}`).join('; ') || 'No se detectaron problemas.'
+    const stateIcon = rows.some((row) => row.state === 'error') ? '🔴' : rows.some((row) => row.state === 'warn') ? '🟡' : '🟢'
+    const stateText = rows.some((row) => row.state === 'error') ? 'Requiere atención' : rows.some((row) => row.state === 'warn') ? 'Hay elementos por revisar' : 'Todo correcto'
+    const lines = ['**Obsidian Studios Launcher — Soporte**', '']
+    const add = (icon, label, value) => {
+        const safe = redactSupportText(value)
+        if (safe && safe !== 'No disponible') lines.push(`${icon} **${label}:** ${safe}`)
+    }
+    add('💻', 'PC', hardware.platform)
+    add('⚙️', 'CPU', hardware.cpu)
+    add('🎮', 'GPU', hardware.gpu)
+    add('🧠', 'RAM', hardware.totalMemory)
+    add('☕', 'Java', java)
+    add('📦', 'Minecraft', minecraftVersion)
+    if (project?.name) add('🧩', 'Instancia', project.name)
+    lines.push(`${stateIcon} **Estado:** ${stateText}`)
+    lines.push(`⚠️ **Problema:** ${redactSupportText(problem).replace(/```/g, '`​``').slice(0, 500)}`)
+    const report = lines.join('\\n').slice(0, 1900)
+    return { rows, report, hardware, recentErrors: recentErrors.length }
+}
+function readJsonFile(filePath) {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'))
+}
+
+async function buildBackendReadiness() {
+    const checkedAt = new Date().toISOString()
+    try {
+        const config = loadBackendConfig(BACKEND_CONFIG_FILE)
+        const tables = readJsonFile(APPWRITE_TABLES_FILE)
+        const functions = readJsonFile(APPWRITE_FUNCTIONS_FILE)
+        const security = readJsonFile(APPWRITE_SECURITY_FILE)
+        if (!Array.isArray(tables) || !Array.isArray(functions)) throw new Error('Los contratos de Appwrite no tienen el formato esperado.')
+
+        const tableIds = new Set(tables.map((table) => table.$id).filter(Boolean))
+        const databaseMatches = tables.every((table) => table.databaseId === config.database_id)
+        const expectedFunctions = [config.functions.api, config.functions.jobs]
+        const configuredFunctions = functions.filter((item) => expectedFunctions.includes(item.$id))
+        const apiFunction = configuredFunctions.find((item) => item.$id === config.functions.api)
+        const jobsFunction = configuredFunctions.find((item) => item.$id === config.functions.jobs)
+        const policyFunctions = security?.functions || {}
+        const apiScopes = policyFunctions[config.functions.api]?.creation_scopes || []
+        const apiReady = Boolean(apiFunction?.enabled) && Boolean(apiFunction?.live) &&
+            JSON.stringify(apiFunction?.scopes || []) === JSON.stringify(apiScopes) &&
+            JSON.stringify(apiFunction?.execute || []) === JSON.stringify(['any']) &&
+            (apiFunction?.events || []).length === 0 && !apiFunction?.schedule && Number(apiFunction?.interval || 0) === 0
+        const jobsLocked = jobsFunction?.enabled === false && (jobsFunction?.scopes || []).length === 0 &&
+            (jobsFunction?.execute || []).length === 0 && (jobsFunction?.events || []).length === 0 &&
+            !jobsFunction?.schedule && Number(jobsFunction?.interval || 0) === 0
+        let remote = null
+        let remoteError = ''
+        try {
+            remote = await executeBackend('/health', 'GET', {}, { authenticated: false })
+        } catch (error) {
+            remoteError = summarizeError(error)
+        }
+        const online = remote?.state === 'enabled'
+        const rows = [
+            { key: 'Conexión Appwrite', value: online ? 'API disponible y verificada' : `Sin respuesta: ${remoteError || 'servicio no disponible'}`, state: online ? 'ok' : 'warn' },
+            { key: 'Esquema local', value: tableIds.size + ' tablas definidas', state: tableIds.size === 20 && databaseMatches ? 'ok' : 'warn' },
+            { key: 'Obsidian API', value: apiReady ? 'Activa; HTTP autenticado' : 'Configuración local inconsistente', state: apiReady ? 'ok' : 'error' },
+            { key: 'Tareas automáticas', value: jobsLocked ? 'Bloqueadas; sin triggers ni scopes' : 'Requieren revisión', state: jobsLocked ? 'ok' : 'warn' },
+            { key: 'Privilegios', value: apiReady ? `${apiScopes.length} scopes mínimos; sin claves en el cliente` : 'Requiere revisión', state: apiReady ? 'ok' : 'warn' },
+            { key: 'Archivos', value: 'Bucket privado; límite documentado de 50 MB', state: 'ok' },
+        ]
+        const hasError = rows.some((row) => row.state === 'error')
+        return {
+            state: hasError ? 'error' : online ? 'online' : 'offline',
+            enabled: config.enabled === true,
+            connection: online ? 'verified' : 'unavailable',
+            title: hasError ? 'La configuración requiere revisión' : online ? 'Servicios conectados' : 'Backend configurado, sin conexión',
+            description: online ? 'Appwrite respondió correctamente y la configuración local coincide con los privilegios mínimos.' : 'La configuración local es válida, pero Appwrite no respondió en esta comprobación.',
+            checked_at: checkedAt,
+            rows
+        }
+    } catch (error) {
+        return {
+            state: 'error',
+            enabled: false,
+            connection: 'not_attempted',
+            title: 'No se pudo validar la preparación local',
+            description: summarizeError(error),
+            checked_at: checkedAt,
+            rows: [{ key: 'Configuración local', value: 'Requiere revisión', state: 'error' }]
+        }
+    }
 }
 
 function getLaunchAssetIndexName(project, loaderLaunchInfo) {
@@ -2356,10 +2540,13 @@ function getLaunchAssetIndexName(project, loaderLaunchInfo) {
         project.minecraft_version
 }
 
-function saveInstanceManifest(project) {
+async function saveInstanceManifest(project) {
     const manifestPath = getInstanceManifestPath(project)
+    const gamePath = path.join(getInstanceBasePath(project), 'game')
+    const files = await snapshotManagedFiles(gamePath)
     fs.mkdirSync(path.dirname(manifestPath), { recursive: true })
     writeFileAtomic(manifestPath, JSON.stringify({
+        manifest_schema_version: 2,
         id: project.id,
         name: project.name,
         project_version: project.project_version || '1.0.0',
@@ -2371,7 +2558,8 @@ function saveInstanceManifest(project) {
         local: Boolean(project.local),
         local_pack_path: project.local_pack_path || '',
         local_pack_type: project.local_pack_type || '',
-        installed_at: new Date().toISOString()
+        installed_at: new Date().toISOString(),
+        files
     }, null, 2))
 }
 
@@ -2970,6 +3158,46 @@ async function installLoader(basePath, gamePath, project) {
 }
 
 async function fetchRemoteConfig() {
+    const backendConfig = loadBackendConfig(BACKEND_CONFIG_FILE)
+    if (backendConfig.catalog?.source === 'appwrite') {
+        try {
+            log('Sincronizando el catálogo central desde Appwrite...')
+            const [catalog, news] = await Promise.all([
+                executeBackend(backendConfig.catalog.api_path || '/v1/catalog', 'GET', {}, { authenticated: false }),
+                executeBackend(backendConfig.catalog.news_path || '/v1/news', 'GET', {}, { authenticated: false })
+            ])
+            const document = { ...catalog, news: Array.isArray(news?.news) ? news.news : [] }
+            const content = normalizeContentDocument(document)
+            remoteServerList = content.projects
+            remoteNewsList = content.news
+            contentSource = 'appwrite'
+            fs.mkdirSync(DATA_DIR, { recursive: true })
+            writeFileAtomic(APPWRITE_CATALOG_CACHE_FILE, JSON.stringify(document, null, 2))
+            localServerList = readLocalInstances()
+            refreshCombinedCatalog()
+            log(`Catálogo Appwrite sincronizado: ${remoteServerList.length} proyectos y ${remoteNewsList.length} noticias.`)
+            return
+        } catch (error) {
+            log(`El catálogo Appwrite no está disponible: ${error.message}`)
+            try {
+                const content = normalizeContentDocument(readContentFile(APPWRITE_CATALOG_CACHE_FILE))
+                remoteServerList = content.projects
+                remoteNewsList = content.news
+                contentSource = 'appwrite-cache'
+                localServerList = readLocalInstances()
+                refreshCombinedCatalog()
+                log('Se utilizó exclusivamente la última caché verificada de Appwrite; no se consultó RAW.')
+                return
+            } catch {}
+            remoteServerList = []
+            remoteNewsList = []
+            contentSource = 'appwrite-unavailable'
+            localServerList = readLocalInstances()
+            refreshCombinedCatalog()
+            log('Catálogo Appwrite no disponible y sin caché verificada. El fallback RAW está deshabilitado en este modo.')
+            return
+        }
+    }
     let packagedContent = null
     try {
         packagedContent = readContentFile(LOCAL_CONTENT_FILE)
@@ -3055,6 +3283,17 @@ async function fetchRemoteConfig() {
 
 ipcMain.on('refresh-catalog', async () => {
     await fetchRemoteConfig()
+})
+
+ipcMain.handle('refresh-catalog-now', async () => {
+    await fetchRemoteConfig()
+    return {
+        ok: contentSource !== 'appwrite-unavailable',
+        source: contentSource,
+        projects: remoteServerList.length,
+        news: remoteNewsList.length,
+        refreshedAt: new Date().toISOString()
+    }
 })
 
 ipcMain.on('check-launcher-update', async () => {
@@ -3701,14 +3940,33 @@ ipcMain.on('request-server-access', async (event, data) => {
 
     let hasAccess = false
     let method = ''
+    let codeError = null
 
-    if (!project.codigo_acceso && !project.discord_role_id) {
+    if (!project.requires_code && !project.codigo_acceso && !project.discord_role_id) {
         hasAccess = true
         method = 'Acceso libre'
     } else if (password && project.codigo_acceso === password) {
         hasAccess = true
         method = 'Clave privada'
     } else {
+        if (password && project.requires_code && !project.codigo_acceso) {
+            try {
+                const result = await executeBackend('/v1/access/unlock', 'POST', { projectId: project.id, code: String(password).slice(0, 128) })
+                if (result.granted) {
+                    hasAccess = true
+                    method = 'Código verificado por Appwrite'
+                }
+            } catch (error) {
+                codeError = error
+            }
+        }
+        if (hasAccess) {
+            currentProject = project
+            const instanceState = getInstanceState(project)
+            log(`Conectado con exito a [${project.name}] via ${method}.`)
+            event.reply('access-granted', { project, ...instanceState, serverId: project.id, requestId })
+            return
+        }
         const roleResult = await validateDiscordRole(project)
         if (roleResult === null) {
             if (!requestId || requestId === latestAccessRequestId) {
@@ -3735,7 +3993,14 @@ ipcMain.on('request-server-access', async (event, data) => {
         event.reply('access-granted', { project, ...instanceState, ...responseMeta })
     } else {
         log(`Contrasena incorrecta o credenciales insuficientes para [${project.name}].`)
-        event.reply('access-denied', responseMeta)
+        const codePending = Boolean(password && project.requires_code && !project.codigo_acceso)
+        event.reply('access-denied', {
+            ...responseMeta,
+            code: codePending ? (codeError?.code || 'access_denied') : 'access_denied',
+            message: codePending
+                ? (codeError ? summarizeError(codeError) : 'El código no es válido o ya no está activo.')
+                : 'La clave es incorrecta o tu cuenta no tiene acceso a esta instancia.'
+        })
     }
 })
 
@@ -3771,6 +4036,13 @@ async function completeDiscordLogin(accessToken) {
         log(`Servidor Discord verificado (${DISCORD_GUILD_ID}). Roles detectados: ${detectedRoles.join(', ') || 'ninguno'}.`)
     } catch (err) {
         log(`No se pudo verificar la membresia en el servidor nuevo (${DISCORD_GUILD_ID}). Vuelve a vincular Discord y confirma que estas dentro del servidor. HTTP: ${err.response?.status || 'sin respuesta'}.`)
+    }
+    try {
+        await ensureBackendSession()
+        const linked = await executeBackend('/v1/auth/discord/link', 'POST', { accessToken })
+        log(linked.authorized ? 'Discord vinculado y rol de Obsidian verificado.' : 'Discord vinculado al backend.')
+    } catch (error) {
+        log(`No se pudo vincular Discord con Appwrite: ${summarizeError(error)}`)
     }
 }
 
@@ -3911,7 +4183,7 @@ ipcMain.on('get-playtime', () => {
 })
 
 ipcMain.on('get-launcher-version', () => {
-    sendToRenderer('launcher-version', { version: app.getVersion() })
+    sendToRenderer('launcher-version', { version: DISPLAY_VERSION, technical_version: app.getVersion() })
 })
 
 ipcMain.on('open-external-url', (event, url) => {
@@ -4099,17 +4371,35 @@ ipcMain.on('set-minecraft-cape', async (event, capeId) => {
 })
 ipcMain.on('save-minecraft-defaults', (event, settings = {}) => {
     try {
-        saveJson(MINECRAFT_DEFAULTS_FILE, settings || {})
-        log('Configuracion predeterminada de Minecraft guardada.')
+        const normalized = normalizeMinecraftSettings(settings)
+        saveJson(MINECRAFT_DEFAULTS_FILE, normalized)
+        let appliedInstances = 0
+        const failures = []
+        const seen = new Set()
+        for (const project of cachedServerList) {
+            if (!project?.id || seen.has(project.id)) continue
+            seen.add(project.id)
+            const gamePath = path.join(getInstanceBasePath(project), 'game')
+            if (!fs.existsSync(gamePath)) continue
+            try {
+                const result = applyMinecraftDefaultSettings(gamePath, normalized)
+                if (result.applied) appliedInstances += 1
+            } catch (error) { failures.push(`${project.name || project.id}: ${error.message}`) }
+        }
+        if (failures.length) throw new Error(failures.join(' | '))
+        event.reply('minecraft-defaults-saved', { ok: true, settings: normalized, appliedInstances })
+        log(`Configuracion de Minecraft guardada y verificada en ${appliedInstances} instancia(s) instalada(s).`)
     } catch (err) {
+        event.reply('minecraft-defaults-saved', { ok: false, message: err.message })
         log('No se pudo guardar la configuracion de Minecraft: ' + err.message)
     }
 })
 
-ipcMain.on('get-system-info', () => {
+ipcMain.on('get-system-info', async () => {
     const totalMemoryGB = Math.max(1, Math.round(os.totalmem() / 1073741824))
-    const maxRamGB = Math.max(8, Math.min(16, totalMemoryGB - 2))
-    sendToRenderer('system-info', { totalMemoryGB, maxRamGB })
+    const maxRamGB = Math.max(2, Math.min(16, totalMemoryGB - 2))
+    const hardware = await collectSupportSystemInfo()
+    sendToRenderer('system-info', { totalMemoryGB, maxRamGB, ...hardware })
 })
 
 ipcMain.on('logout-minecraft', () => {
@@ -4137,58 +4427,14 @@ function readMinecraftDefaults() {
     return { enabled: true }
 }
 
-function normalizeOptionPercent(value, fallback = 1) {
-    const number = Number(value)
-    if (!Number.isFinite(number)) return fallback
-    return Math.max(0, Math.min(1, number / 100))
-}
-
-function mergeMinecraftOptionLines(existing, updates) {
-    const lines = String(existing || '').split(/\r?\n/).filter((line) => line.trim())
-    const seen = new Set()
-    const merged = lines.map((line) => {
-        const index = line.indexOf(':')
-        if (index < 0) return line
-        const key = line.slice(0, index)
-        if (!Object.prototype.hasOwnProperty.call(updates, key)) return line
-        seen.add(key)
-        return key + ':' + updates[key]
-    })
-    for (const [key, value] of Object.entries(updates)) {
-        if (!seen.has(key)) merged.push(key + ':' + value)
-    }
-    return merged.join('\\n') + '\\n'
-}
-
-function applyMinecraftDefaultSettings(gamePath) {
-    const settings = readMinecraftDefaults()
+function applyMinecraftDefaultSettings(gamePath, settingsOverride = null) {
+    const settings = normalizeMinecraftSettings(settingsOverride || readMinecraftDefaults())
     if (!settings || settings.enabled === false) return
-    const updates = {
-        fullscreen: Boolean(settings.fullscreen),
-        bobView: settings.viewBobbing !== false,
-        guiScale: Math.max(1, Math.min(4, Number(settings.guiScale) || 3)),
-        gamma: normalizeOptionPercent(settings.gamma, 0.5),
-        renderDistance: Math.max(2, Math.min(32, Number(settings.renderDistance) || 12)),
-        fov: Math.max(-1, Math.min(1, ((Number(settings.fov) || 70) - 70) / 40)),
-        autoJump: settings.autoJump !== false,
-        invertYMouse: Boolean(settings.invertMouse),
-        mouseSensitivity: Math.max(0, Math.min(1, (Number(settings.mouseSensitivity) || 100) / 200)),
-        soundCategory_master: normalizeOptionPercent(settings.soundMaster, 1),
-        soundCategory_music: normalizeOptionPercent(settings.soundMusic, 0),
-        soundCategory_record: normalizeOptionPercent(settings.soundRecord, 1),
-        soundCategory_weather: normalizeOptionPercent(settings.soundWeather, 1),
-        soundCategory_block: normalizeOptionPercent(settings.soundBlock, 1),
-        soundCategory_hostile: normalizeOptionPercent(settings.soundHostile, 1),
-        soundCategory_neutral: normalizeOptionPercent(settings.soundFriendly, 1),
-        soundCategory_player: normalizeOptionPercent(settings.soundPlayer, 1),
-        soundCategory_ambient: normalizeOptionPercent(settings.soundAmbient, 0),
-        soundCategory_voice: normalizeOptionPercent(settings.soundVoice, 0.93)
-    }
-    fs.mkdirSync(gamePath, { recursive: true })
     const optionsPath = path.join(gamePath, 'options.txt')
-    const current = fs.existsSync(optionsPath) ? fs.readFileSync(optionsPath, 'utf8') : ''
-    fs.writeFileSync(optionsPath, mergeMinecraftOptionLines(current, updates), 'utf8')
-    log('Ajustes base de Minecraft aplicados a options.txt.')
+    const result = applyMinecraftOptionsFile(optionsPath, settings)
+    const mods = applyKnownModSoundSettings(gamePath, settings)
+    log(`Ajustes de Minecraft aplicados y verificados en ${optionsPath}. Música: ${settings.soundMusic}%, RAM: ${selectedRAM}${mods.changed.length ? `, mods sincronizados: ${mods.changed.join(', ')}` : ''}.`)
+    return { ...result, modSoundSettings: mods.changed }
 }
 
 function beginManagedContentTransaction(gamePath) {
@@ -4365,7 +4611,7 @@ ipcMain.on('install-pack', async () => {
         applyMinecraftDefaultSettings(gamePath)
 
         setProgress(100)
-        saveInstanceManifest(currentProject)
+        await saveInstanceManifest(currentProject)
         commitManagedContentTransaction(contentTransaction)
         contentTransaction = null
         log(`Entorno de [${currentProject.name}] desplegado.`)
@@ -4529,6 +4775,7 @@ ipcMain.on('set-ram', (e, ram) => {
     const systemLimit = Math.max(2, Math.min(32, Math.floor(os.totalmem() / 1024 ** 3) - 2))
     const safeRam = Math.max(2, Math.min(Number.isFinite(requested) ? requested : 4, systemLimit))
     selectedRAM = `${safeRam}G`
+    e.reply('ram-updated', { ramGB: safeRam, value: selectedRAM })
 })
 
 ipcMain.on('open-game-folder', async () => {
@@ -4592,9 +4839,584 @@ ipcMain.on('delete-instance', (event, data = {}) => {
 })
 
 
-ipcMain.on('request-diagnostic-report', () => {
-    sendToRenderer('diagnostic-report', buildDiagnosticReport(currentProject))
+ipcMain.on('request-diagnostic-report', async () => {
+    sendToRenderer('diagnostic-report', await buildDiagnosticReport(currentProject))
 })
+
+ipcMain.on('request-backend-readiness', async () => {
+    sendToRenderer('backend-readiness', await buildBackendReadiness())
+})
+
+ipcMain.handle('copy-text', (event, payload = {}) => {
+    try {
+        const text = String(payload.text || '')
+        if (!text.trim()) throw new Error('No hay contenido para copiar.')
+        if (Buffer.byteLength(text, 'utf8') > 1024 * 1024) throw new Error('El contenido supera el límite seguro de 1 MB.')
+        clipboard.writeText(text, 'clipboard')
+        if (clipboard.readText('clipboard') !== text) throw new Error('Windows no confirmó el contenido copiado.')
+        return { ok: true, characters: text.length }
+    } catch (error) {
+        log(`No se pudo copiar al portapapeles: ${summarizeError(error)}`)
+        return { ok: false, error: summarizeError(error) }
+    }
+})
+
+function buildSocialState() {
+    const backend = loadBackendConfig(BACKEND_CONFIG_FILE)
+    const profile = getSafeMinecraftProfile()
+    return createUnavailableSocialState({
+        backendEnabled: backend.enabled === true,
+        profile: {
+            minecraftName: profile?.username || 'PlayerTest',
+            minecraftUuid: profile?.uuid || '',
+            skinUrl: profile?.skinUrl || '',
+            verified: profile?.mode === 'premium' && Boolean(profile?.premiumReady)
+        }
+    })
+}
+
+function parseBackendExecution(execution) {
+    const statusCode = Number(execution?.responseStatusCode || execution?.responseStatus || 500)
+    let body = {}
+    try { body = JSON.parse(String(execution?.responseBody || '{}')) } catch { body = { message: String(execution?.responseBody || 'Respuesta inválida del backend.') } }
+    if (execution?.status && execution.status !== 'completed') throw new Error(execution.errors || `La ejecución terminó en estado ${execution.status}.`)
+    if (statusCode >= 400) {
+        const error = new Error(body.message || `Backend respondió ${statusCode}.`)
+        error.status = statusCode
+        error.code = body.error || 'backend_error'
+        throw error
+    }
+    return body
+}
+
+async function executeBackend(pathname, method = 'GET', body = {}, { authenticated = true } = {}) {
+    const backend = loadBackendConfig(BACKEND_CONFIG_FILE)
+    if (!backend.enabled) throw Object.assign(new Error('El backend de Appwrite está desactivado.'), { code: 'backend_disabled' })
+    if (authenticated) await ensureBackendSession()
+    const headers = {
+        'Content-Type': 'application/json',
+        'X-Appwrite-Project': backend.project_id
+    }
+    if (authenticated && backendJwt) headers['X-Appwrite-JWT'] = backendJwt
+    const response = await axios.post(`${backend.endpoint}/functions/${encodeURIComponent(backend.functions.api)}/executions`, {
+        body: method === 'GET' ? '' : JSON.stringify(body || {}),
+        async: false,
+        path: pathname,
+        method,
+        headers: { 'content-type': 'application/json' }
+    }, { headers, timeout: 30000 })
+    return parseBackendExecution(response.data)
+}
+
+async function ensureBackendSession(force = false) {
+    if (!force && backendJwt && backendJwtExpiresAt - Date.now() > 60000) return backendIdentity
+    if (backendAuthPromise) return backendAuthPromise
+    backendAuthPromise = (async () => {
+        if (!minecraftProfile) loadMinecraftProfile()
+        if (minecraftProfile?.mode !== 'premium' || !minecraftProfile?.premiumReady) throw Object.assign(new Error('Inicia sesión con Microsoft/Minecraft para usar Social.'), { code: 'minecraft_required' })
+        const authorization = await getMinecraftAuthorization()
+        if (!authorization?.access_token) throw Object.assign(new Error('No se pudo verificar la sesión de Minecraft.'), { code: 'minecraft_required' })
+        const result = await executeBackend('/v1/auth/microsoft/exchange', 'POST', { accessToken: authorization.access_token }, { authenticated: false })
+        backendJwt = String(result.jwt || '')
+        if (!backendJwt) throw new Error('Appwrite no devolvió una sesión de usuario válida.')
+        backendJwtExpiresAt = Date.now() + Math.max(300, Number(result.expiresIn) || 3600) * 1000
+        backendIdentity = result.profile || { id: result.userId }
+        log(`Backend conectado para el perfil verificado ${backendIdentity.minecraftName || minecraftProfile.username}.`)
+        return backendIdentity
+    })().finally(() => { backendAuthPromise = null })
+    return backendAuthPromise
+}
+
+ipcMain.on('request-social-state', async () => {
+    try {
+        await ensureBackendSession()
+        sendToRenderer('social-state', await executeBackend('/v1/social/state'))
+    } catch (error) {
+        const fallback = buildSocialState()
+        sendToRenderer('social-state', { ...fallback, reason: error.code || fallback.reason, message: summarizeError(error) })
+    }
+})
+
+ipcMain.on('social-action', async (event, payload = {}) => {
+    try {
+        const action = normalizeSocialAction(payload)
+        await ensureBackendSession()
+        const result = action.type === 'users.search'
+            ? await executeBackend(`/v1/social/users?q=${encodeURIComponent(action.query)}`)
+            : await executeBackend('/v1/social/actions', 'POST', { action: action.type, targetId: action.targetId, message: action.message, presence: action.presence, activity: action.activity, projectId: action.projectId })
+        event.reply('social-action-result', { requestId: action.requestId, ok: true, result: action.type === 'users.search' ? { action: action.type, users: result.users || [] } : result })
+    } catch (error) {
+        event.reply('social-action-result', { requestId: String(payload.requestId || ''), ok: false, code: error.code || 'request_rejected', message: summarizeError(error) })
+    }
+})
+
+// Implementación histórica de Obsidian Control. Se conserva como referencia y
+// respaldo de migración, pero sus IPC no se registran ni son ejecutables.
+if (false) {
+function buildAdminState() {
+    const backend = loadBackendConfig(BACKEND_CONFIG_FILE)
+    const profile = getSafeMinecraftProfile()
+    return createUnavailableAdminState({
+        backendEnabled: backend.enabled === true,
+        verified: profile?.mode === 'premium' && Boolean(profile?.premiumReady && profile?.uuid)
+    })
+}
+
+ipcMain.on('request-admin-state', async () => {
+    try {
+        await ensureBackendSession()
+        const dashboard = await executeBackend('/v1/admin')
+        sendToRenderer('admin-state', { available: true, authorized: true, reason: '', capabilities: { users: true, moderation: true, projects: true, versions: true, news: true, codes: true, audit: true }, ...dashboard })
+    } catch (error) {
+        const fallback = buildAdminState()
+        sendToRenderer('admin-state', { ...fallback, reason: error.status === 403 ? 'forbidden' : (error.code || fallback.reason) })
+    }
+})
+
+async function requireLocalAdminSession() {
+    await ensureBackendSession()
+    const dashboard = await executeBackend('/v1/admin')
+    if (!dashboard?.authorized) throw Object.assign(new Error('El backend no autorizó esta operación administrativa.'), { code: 'admin_forbidden' })
+    return dashboard
+}
+
+function readAdminGitHubConfig() {
+    if (!fs.existsSync(ADMIN_GITHUB_FILE)) return null
+    const value = readSecureJson(ADMIN_GITHUB_FILE)
+    if (!value?.token || value.owner !== 'Pizzha541' || value.repo !== 'testmodpack') return null
+    return value
+}
+
+function githubAdminHeaders(token, extra = {}) {
+    return {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${token}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'Obsidian-Studios-Launcher',
+        ...extra
+    }
+}
+
+async function githubAdminRequest(method, url, options = {}, body) {
+    let lastError
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+            return await axios.request({ method, url, ...options, ...(body === undefined ? {} : { data: body }) })
+        } catch (error) {
+            lastError = error
+            const status = Number(error.response?.status || 0)
+            if ((status && status < 500) || attempt === 2) throw error
+            await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)))
+        }
+    }
+    throw lastError
+}
+
+async function verifyAdminGitHubConfig(config) {
+    let response
+    try {
+        response = await githubAdminRequest('GET', `https://api.github.com/repos/${config.owner}/${config.repo}`, {
+            headers: githubAdminHeaders(config.token), timeout: 20000
+        })
+    } catch (error) {
+        const status = Number(error.response?.status || 0)
+        if (status === 401) throw Object.assign(new Error('GitHub rechazó la credencial guardada. El token venció, fue revocado o ya no es válido; reemplázalo por uno fine-grained para testmodpack.'), { code: 'github_token_invalid' })
+        if (status === 403) throw Object.assign(new Error('GitHub reconoció la credencial, pero no permite publicar. Revisa que tenga Contents: Read and write solo para testmodpack.'), { code: 'github_permission_denied' })
+        if (status === 404) throw Object.assign(new Error('GitHub no permitió acceder a Pizzha541/testmodpack con esta credencial.'), { code: 'github_repository_unavailable' })
+        throw Object.assign(new Error(`No se pudo verificar GitHub${status ? ` (HTTP ${status})` : ''}. Comprueba la conexión y vuelve a intentarlo.`), { code: 'github_verification_failed' })
+    }
+    if (response.data?.full_name !== `${config.owner}/${config.repo}`) throw new Error('GitHub no confirmó el repositorio configurado.')
+    if (!response.data?.permissions?.push && !response.data?.permissions?.admin) throw new Error('El token no tiene permiso Contents: Read and write sobre testmodpack.')
+    return { configured: true, repository: response.data.full_name, canPublish: true, private: Boolean(response.data.private) }
+}
+
+function safeReleaseSegment(value, fallback = 'asset') {
+    const normalized = String(value || '').trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120)
+    return normalized || fallback
+}
+
+async function prepareAdminArchive(draft) {
+    const files = Array.isArray(draft.files) ? draft.files : []
+    if (!files.length) throw new Error('Añade contenido antes de publicar.')
+    const sourcePaths = [...new Set(files.map((file) => String(file.sourcePath || '')).filter(Boolean))]
+    const imported = sourcePaths.length === 1 && /\.(?:zip|mrpack)$/i.test(sourcePaths[0]) && fs.existsSync(sourcePaths[0])
+    if (imported) return { filePath: sourcePaths[0], temporary: false, type: path.extname(sourcePaths[0]).slice(1).toLowerCase() }
+
+    for (const file of files) {
+        if (!file.sourcePath || !fs.existsSync(file.sourcePath)) throw new Error(`No se encuentra el archivo local ${file.path || file.name}.`)
+    }
+    await fs.promises.mkdir(ADMIN_PUBLISH_DIR, { recursive: true })
+    const target = path.join(ADMIN_PUBLISH_DIR, `${safeReleaseSegment(draft.slug, 'modpack')}-${Date.now()}.zip`)
+    const archive = new AdmZip()
+    for (const file of files) {
+        const relative = String(file.path || file.name || '').replace(/\\/g, '/').replace(/^\/+/, '')
+        if (!relative || relative.split('/').includes('..')) throw new Error('El borrador contiene una ruta insegura.')
+        archive.addLocalFile(file.sourcePath, path.posix.dirname(relative) === '.' ? '' : path.posix.dirname(relative), path.posix.basename(relative))
+    }
+    await new Promise((resolve, reject) => archive.writeZip(target, (error) => error ? reject(error) : resolve()))
+    return { filePath: target, temporary: true, type: 'zip' }
+}
+
+async function hashExternalFile(filePath) {
+    const hashes = { sha1: crypto.createHash('sha1'), sha256: crypto.createHash('sha256'), sha512: crypto.createHash('sha512') }
+    let size = 0
+    await pipeline(fs.createReadStream(filePath), new Transform({ transform(chunk, _encoding, callback) { size += chunk.length; Object.values(hashes).forEach((hash) => hash.update(chunk)); callback() } }))
+    return { size, sha1: hashes.sha1.digest('hex'), sha256: hashes.sha256.digest('hex'), sha512: hashes.sha512.digest('hex') }
+}
+
+function verifyExternalIntegrity(file, calculated) {
+    const expectedSize = Number(file.size || 0)
+    if (expectedSize && calculated.size !== expectedSize) throw new Error(`Tamaño inesperado: se esperaban ${expectedSize} bytes y llegaron ${calculated.size}.`)
+    for (const algorithm of ['sha512', 'sha1']) {
+        const expected = String(file.hashes?.[algorithm] || '').toLowerCase()
+        if (expected && calculated[algorithm] !== expected) throw new Error(`El hash ${algorithm.toUpperCase()} no coincide con el índice del modpack.`)
+    }
+}
+
+async function resolveAdminExternalFile(file, position, total) {
+    const urls = (Array.isArray(file.downloads) ? file.downloads : []).map(safeDownloadUrl).filter(Boolean)
+    if (!urls.length) throw new Error(`${file.path}: no tiene una URL HTTPS autorizada.`)
+    const cacheDir = path.join(ADMIN_PUBLISH_DIR, 'external-cache')
+    await fs.promises.mkdir(cacheDir, { recursive: true })
+    const identity = String(file.hashes?.sha512 || file.hashes?.sha1 || crypto.createHash('sha256').update(urls[0]).digest('hex')).toLowerCase()
+    const extension = path.extname(String(file.path || '')).replace(/[^a-z0-9.]/gi, '').slice(0, 12)
+    const target = path.join(cacheDir, `${identity.slice(0, 96)}${extension}`)
+    if (fs.existsSync(target)) {
+        try {
+            const calculated = await hashExternalFile(target)
+            verifyExternalIntegrity(file, calculated)
+            sendToRenderer('admin-external-progress', { position, total, path: file.path, phase: 'cached' })
+            return { ...file, sourcePath: target, size: calculated.size, sha256: calculated.sha256, status: 'ready' }
+        } catch { try { await fs.promises.rm(target, { force: true }) } catch {} }
+    }
+    let lastError
+    for (const url of urls) {
+        const temporary = `${target}.${process.pid}.${Date.now()}.tmp`
+        try {
+            sendToRenderer('admin-external-progress', { position, total, path: file.path, phase: 'downloading' })
+            const response = await axios.get(url, {
+                responseType: 'stream', timeout: 60000, maxRedirects: 3,
+                maxContentLength: MAX_ENTRY_BYTES, maxBodyLength: MAX_ENTRY_BYTES,
+                beforeRedirect: (options) => {
+                    const redirected = `https://${options.hostname}${options.path || '/'}`
+                    if (!safeDownloadUrl(redirected)) throw new Error('La redirección salió de los hosts autorizados.')
+                },
+                headers: { 'User-Agent': 'Obsidian-Studios-Launcher/1.1.01' }
+            })
+            const finalUrl = response.request?.res?.responseUrl || url
+            if (!safeDownloadUrl(finalUrl)) throw new Error('La descarga terminó en un host no autorizado.')
+            const hashes = { sha1: crypto.createHash('sha1'), sha256: crypto.createHash('sha256'), sha512: crypto.createHash('sha512') }
+            let size = 0
+            const verifier = new Transform({ transform(chunk, _encoding, callback) {
+                size += chunk.length
+                if (size > MAX_ENTRY_BYTES) return callback(new Error('El archivo supera 512 MB.'))
+                Object.values(hashes).forEach((hash) => hash.update(chunk))
+                callback(null, chunk)
+            } })
+            await pipeline(response.data, verifier, fs.createWriteStream(temporary, { mode: 0o600 }))
+            const calculated = { size, sha1: hashes.sha1.digest('hex'), sha256: hashes.sha256.digest('hex'), sha512: hashes.sha512.digest('hex') }
+            verifyExternalIntegrity(file, calculated)
+            await fs.promises.rename(temporary, target)
+            sendToRenderer('admin-external-progress', { position, total, path: file.path, phase: 'verified' })
+            return { ...file, sourcePath: target, size, sha256: calculated.sha256, status: 'ready' }
+        } catch (error) {
+            lastError = error
+            try { await fs.promises.rm(temporary, { force: true }) } catch {}
+        }
+    }
+    throw new Error(`${file.path}: ${summarizeError(lastError)}`)
+}
+
+async function resolveAdminExternalFiles(files = []) {
+    const result = [...files]
+    const pending = result.map((file, index) => ({ file, index })).filter(({ file }) => !/^[a-f0-9]{64}$/i.test(String(file.sha256 || '')))
+    for (let position = 0; position < pending.length; position += 1) {
+        const item = pending[position]
+        result[item.index] = await resolveAdminExternalFile(item.file, position + 1, pending.length)
+    }
+    return { files: result, resolved: pending.length, totalBytes: result.reduce((sum, file) => sum + Number(file.size || 0), 0) }
+}
+
+async function uploadGitHubReleaseAsset(config, releaseId, filePath, assetName, contentType = 'application/octet-stream') {
+    const stat = await fs.promises.stat(filePath)
+    if (stat.size > 2 * 1024 * 1024 * 1024) throw new Error('GitHub Releases no admite assets superiores a 2 GB.')
+    const existing = await githubAdminRequest('GET', `https://api.github.com/repos/${config.owner}/${config.repo}/releases/${releaseId}/assets`, {
+        headers: githubAdminHeaders(config.token), timeout: 20000, params: { per_page: 100 }
+    })
+    const previous = (Array.isArray(existing.data) ? existing.data : []).find((asset) => asset.name === assetName)
+    if (previous) {
+        if (Number(previous.size) !== stat.size || previous.state !== 'uploaded') throw new Error(`El asset ${assetName} ya existe en la Release con un tamaño distinto; no se puede reutilizar.`)
+        return previous
+    }
+    const response = await axios.post(`https://uploads.github.com/repos/${config.owner}/${config.repo}/releases/${releaseId}/assets?name=${encodeURIComponent(assetName)}`, fs.createReadStream(filePath), {
+        headers: githubAdminHeaders(config.token, { 'Content-Type': contentType, 'Content-Length': stat.size }),
+        maxBodyLength: Infinity,
+        maxContentLength: Infinity,
+        timeout: 0
+    })
+    if (Number(response.data?.size) !== stat.size || response.data?.state !== 'uploaded') throw new Error(`GitHub no confirmó la subida de ${assetName}.`)
+    return response.data
+}
+
+async function publishAdminDraft(draft) {
+    await requireLocalAdminSession()
+    const config = readAdminGitHubConfig()
+    if (!config) throw Object.assign(new Error('Configura primero un token fino de GitHub con Contents: Read and write para Pizzha541/testmodpack.'), { code: 'github_not_configured' })
+    await verifyAdminGitHubConfig(config)
+    if (!draft?.id) throw new Error('Guarda primero el proyecto en Appwrite y vuelve a abrirlo antes de publicar una versión.')
+    const initialProjects = await executeBackend('/v1/admin/projects')
+    const initialProject = (Array.isArray(initialProjects.items) ? initialProjects.items : []).find((item) => item.$id === draft.id)
+    if (!initialProject) throw new Error('La instancia ya no existe en Appwrite. Actualiza Obsidian Control antes de publicar.')
+    if (initialProject.status !== 'active' || !['public', 'private'].includes(initialProject.visibility)) {
+        throw new Error('La instancia debe estar activa y con visibilidad pública o privada antes de publicar. Borrador, oculta y archivada no se publican.')
+    }
+    const manifest = buildAdminManifest(draft)
+    const archive = await prepareAdminArchive(draft)
+    const tag = `${safeReleaseSegment(draft.slug, 'modpack')}-v${safeReleaseSegment(draft.version, '1.0.0')}`
+    const archiveName = `${safeReleaseSegment(draft.slug, 'modpack')}-${safeReleaseSegment(draft.version, '1.0.0')}.${archive.type}`
+    const manifestName = `${safeReleaseSegment(draft.slug, 'modpack')}-${safeReleaseSegment(draft.version, '1.0.0')}-manifest.json`
+    let release = null
+    let createdRelease = false
+    let releasePublished = false
+    try {
+        let existingRelease = null
+        try {
+            const found = await githubAdminRequest('GET', `https://api.github.com/repos/${config.owner}/${config.repo}/releases/tags/${encodeURIComponent(tag)}`, { headers: githubAdminHeaders(config.token), timeout: 20000 })
+            existingRelease = found.data
+        } catch (error) {
+            if (error.response?.status !== 404) throw error
+        }
+        if (existingRelease) {
+            release = existingRelease
+            log(`Reanudando la publicación ${tag} desde GitHub (${existingRelease.draft ? 'borrador' : 'Release pública'}).`)
+        } else {
+            const created = await githubAdminRequest('POST', `https://api.github.com/repos/${config.owner}/${config.repo}/releases`, {
+                headers: githubAdminHeaders(config.token), timeout: 20000
+            }, {
+                tag_name: tag,
+                name: `${draft.name} ${draft.version}`,
+                body: String(draft.changelog || `Publicación ${draft.version} desde Obsidian Control.`).slice(0, 12000),
+                draft: true,
+                prerelease: false
+            })
+            release = created.data
+            createdRelease = true
+        }
+        const archiveAsset = await uploadGitHubReleaseAsset(config, release.id, archive.filePath, archiveName)
+        const manifestPath = path.join(ADMIN_PUBLISH_DIR, `${manifest.sha256}.json`)
+        await fs.promises.mkdir(ADMIN_PUBLISH_DIR, { recursive: true })
+        await fs.promises.writeFile(manifestPath, manifest.json, { encoding: 'utf8', mode: 0o600 })
+        const manifestAsset = await uploadGitHubReleaseAsset(config, release.id, manifestPath, manifestName, 'application/json')
+        const archiveSha = await fileHash(archive.filePath, 'sha256')
+
+        const versions = await executeBackend('/v1/admin/versions')
+        const previousVersion = (Array.isArray(versions.items) ? versions.items : []).find((item) => item.project_id === draft.id && item.version === draft.version)
+        if (previousVersion?.status === 'published') {
+            if (previousVersion.archive_url !== archiveAsset.browser_download_url || previousVersion.manifest_url !== manifestAsset.browser_download_url) {
+                throw new Error(`La versión ${draft.version} ya está publicada con assets diferentes. Usa una versión nueva para no sobrescribirla.`)
+            }
+            const publishedRelease = release.draft
+                ? await githubAdminRequest('PATCH', `https://api.github.com/repos/${config.owner}/${config.repo}/releases/${release.id}`, { headers: githubAdminHeaders(config.token), timeout: 20000 }, { draft: false })
+                : { data: release }
+            releasePublished = true
+            await fetchRemoteConfig()
+            const catalogSynced = remoteServerList.some((item) => item.id === draft.id || item.id === draft.slug)
+            return { ok: true, releaseUrl: publishedRelease.data?.html_url, tag, versionId: previousVersion.$id, archiveSha256: archiveSha, manifestSha256: manifest.sha256, resumed: true, catalogSynced }
+        }
+        let versionId = previousVersion?.$id || ''
+        const versionData = { minecraftVersion: draft.minecraftVersion, loader: draft.loader, loaderVersion: draft.loaderVersion, manifestFileId: `manifest_${manifest.sha256.slice(0, 23)}`, manifestUrl: manifestAsset.browser_download_url, archiveUrl: archiveAsset.browser_download_url, archiveFormat: archive.type, changelog: draft.changelog || '' }
+        if (versionId) {
+            await executeBackend('/v1/admin/actions', 'POST', { action: 'version.update', requestId: `publish-link-${Date.now()}`, targetId: versionId, resource: 'version', data: versionData })
+        } else {
+            const versionResult = await executeBackend('/v1/admin/actions', 'POST', { action: 'version.create', requestId: `publish-version-${Date.now()}`, targetId: '', resource: 'version', data: { projectId: draft.id, version: draft.version, ...versionData } })
+            versionId = versionResult.resource?.$id
+        }
+        if (!versionId) throw new Error('Appwrite no confirmó la versión publicada.')
+
+        const projects = await executeBackend('/v1/admin/projects')
+        const project = (Array.isArray(projects.items) ? projects.items : []).find((item) => item.$id === draft.id)
+        const registeredFile = (project?.files || []).find((item) => item.path === `archives/${archiveName}` && item.sha256 === archiveSha)
+        let fileId = registeredFile?.$id || ''
+        if (!fileId) {
+            const fileResult = await executeBackend('/v1/admin/actions', 'POST', { action: 'file.create', requestId: `publish-file-${Date.now()}`, targetId: '', resource: 'file', data: { versionId, path: `archives/${archiveName}`, kind: 'other', sha256: archiveSha, size: Number(archiveAsset.size), storageFileId: `release_${crypto.createHash('sha256').update(archiveAsset.browser_download_url).digest('hex').slice(0, 23)}`, downloadUrl: archiveAsset.browser_download_url, clientPolicy: 'replace' } })
+            fileId = fileResult.resource?.$id
+        }
+        if (!fileId) throw new Error('Appwrite no confirmó el registro del archivo publicado.')
+        await executeBackend('/v1/admin/actions', 'POST', { action: 'version.update', requestId: `publish-archive-${Date.now()}`, targetId: versionId, resource: 'version', data: { archiveFileId: fileId } })
+        const published = release.draft
+            ? await githubAdminRequest('PATCH', `https://api.github.com/repos/${config.owner}/${config.repo}/releases/${release.id}`, { headers: githubAdminHeaders(config.token), timeout: 20000 }, { draft: false })
+            : { data: release }
+        releasePublished = true
+        await executeBackend('/v1/admin/actions', 'POST', { action: 'version.publish', requestId: `publish-activate-${Date.now()}`, targetId: versionId, resource: 'version', data: {} })
+        await fetchRemoteConfig()
+        const catalogSynced = remoteServerList.some((item) => item.id === draft.id || item.id === draft.slug)
+        return { ok: true, releaseUrl: published.data?.html_url, tag, versionId, archiveSha256: archiveSha, manifestSha256: manifest.sha256, resumed: Boolean(existingRelease), catalogSynced }
+    } catch (error) {
+        if (createdRelease && release?.id && !releasePublished) {
+            try { await githubAdminRequest('PATCH', `https://api.github.com/repos/${config.owner}/${config.repo}/releases/${release.id}`, { headers: githubAdminHeaders(config.token), timeout: 20000 }, { draft: true }) } catch {}
+        }
+        throw error
+    } finally {
+        if (archive.temporary) try { await fs.promises.rm(archive.filePath, { force: true }) } catch {}
+    }
+}
+
+ipcMain.handle('admin-import-modpack', async () => {
+    await requireLocalAdminSession()
+    if (!win || win.isDestroyed()) throw new Error('La ventana del Launcher no está disponible.')
+    const selected = await dialog.showOpenDialog(win, {
+        title: 'Importar modpack para revisar',
+        properties: ['openFile'],
+        filters: [{ name: 'Modpacks compatibles', extensions: ['mrpack', 'zip'] }]
+    })
+    if (selected.canceled || !selected.filePaths[0]) return { canceled: true }
+    return { canceled: false, analysis: await analyzeAdminArchive(selected.filePaths[0]) }
+})
+
+ipcMain.handle('admin-select-content-files', async (_event, payload = {}) => {
+    await requireLocalAdminSession()
+    if (!win || win.isDestroyed()) throw new Error('La ventana del Launcher no está disponible.')
+    const selected = await dialog.showOpenDialog(win, {
+        title: 'Añadir contenido al modpack',
+        properties: ['openFile', 'multiSelections']
+    })
+    if (selected.canceled || !selected.filePaths.length) return { canceled: true }
+    return { canceled: false, analysis: await analyzeAdminFiles(selected.filePaths, String(payload.category || '')) }
+})
+
+ipcMain.handle('admin-resolve-external-files', async (_event, payload = {}) => {
+    await requireLocalAdminSession()
+    const files = Array.isArray(payload.files) ? payload.files.slice(0, 10000) : []
+    if (!files.length) throw new Error('El borrador no contiene archivos externos para verificar.')
+    return resolveAdminExternalFiles(files)
+})
+
+ipcMain.handle('admin-build-manifest', async (_event, payload = {}) => {
+    await requireLocalAdminSession()
+    const manifest = buildAdminManifest(payload)
+    const diff = diffAdminFiles(Array.isArray(payload.previousFiles) ? payload.previousFiles : [], Array.isArray(payload.files) ? payload.files : [])
+    return { ...manifest, diff: { added: diff.added.length, modified: diff.modified.length, removed: diff.removed.length, unchanged: diff.unchanged.length } }
+})
+
+ipcMain.handle('admin-save-draft', async (_event, payload = {}) => {
+    await requireLocalAdminSession()
+    const slug = String(payload.slug || '').toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 100)
+    if (!slug || !String(payload.name || '').trim()) throw new Error('El borrador necesita nombre y slug.')
+    const files = Array.isArray(payload.files) ? payload.files.slice(0, 10000).map((file) => ({
+        id: String(file.id || '').slice(0, 64), path: String(file.path || '').slice(0, 512), name: String(file.name || '').slice(0, 255), kind: String(file.kind || 'other').slice(0, 32), size: Number(file.size || 0), sha256: String(file.sha256 || '').slice(0, 64), source: String(file.source || '').slice(0, 32), sourcePath: String(file.sourcePath || '').slice(0, 2048), downloads: Array.isArray(file.downloads) ? file.downloads.slice(0, 8).map((url) => String(url).slice(0, 2048)) : [], hashes: file.hashes && typeof file.hashes === 'object' ? file.hashes : {}, policy: String(file.policy || 'managed').slice(0, 32), status: String(file.status || 'pending_download').slice(0, 32), metadata: file.metadata && typeof file.metadata === 'object' ? file.metadata : null
+    })) : []
+    const draft = { schema_version: 1, id: String(payload.id || '').slice(0, 64), name: String(payload.name).trim().slice(0, 160), slug, summary: String(payload.summary || '').slice(0, 1000), minecraftVersion: String(payload.minecraftVersion || '').slice(0, 32), loader: String(payload.loader || '').slice(0, 16), loaderVersion: String(payload.loaderVersion || '').slice(0, 64), version: String(payload.version || '').slice(0, 64), visibility: String(payload.visibility || 'draft').slice(0, 16), status: String(payload.status || 'draft').slice(0, 16), requiresCode: Boolean(payload.requiresCode), updatePolicy: String(payload.updatePolicy || 'managed').slice(0, 32), files, previousFiles: Array.isArray(payload.previousFiles) ? payload.previousFiles.slice(0, 10000) : [], warnings: Array.isArray(payload.warnings) ? payload.warnings.slice(0, 100).map((value) => String(value).slice(0, 500)) : [], conflicts: Array.isArray(payload.conflicts) ? payload.conflicts.slice(0, 100).map((value) => String(value).slice(0, 500)) : [], detection: payload.detection && typeof payload.detection === 'object' ? payload.detection : null, updatedAt: new Date().toISOString() }
+    const serialized = JSON.stringify(draft, null, 2)
+    if (Buffer.byteLength(serialized) > 8 * 1024 * 1024) throw new Error('El borrador supera el límite local de 8 MB de metadata.')
+    await fs.promises.mkdir(ADMIN_DRAFTS_DIR, { recursive: true })
+    const target = path.join(ADMIN_DRAFTS_DIR, `${slug}.json`)
+    const temporary = `${target}.tmp`
+    await fs.promises.writeFile(temporary, serialized, { encoding: 'utf8', mode: 0o600 })
+    await fs.promises.rename(temporary, target)
+    return { ok: true, slug, updatedAt: draft.updatedAt }
+})
+
+ipcMain.handle('admin-load-drafts', async () => {
+    await requireLocalAdminSession()
+    await fs.promises.mkdir(ADMIN_DRAFTS_DIR, { recursive: true })
+    const entries = await fs.promises.readdir(ADMIN_DRAFTS_DIR, { withFileTypes: true })
+    const drafts = []
+    for (const entry of entries.slice(0, 200)) {
+        if (!entry.isFile() || !/^[a-z0-9_-]+\.json$/i.test(entry.name)) continue
+        try {
+            const raw = await fs.promises.readFile(path.join(ADMIN_DRAFTS_DIR, entry.name), 'utf8')
+            if (Buffer.byteLength(raw) > 8 * 1024 * 1024) continue
+            const draft = JSON.parse(raw)
+            drafts.push(draft)
+        } catch {}
+    }
+    return { drafts: drafts.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))) }
+})
+
+ipcMain.handle('admin-github-status', async () => {
+    await requireLocalAdminSession()
+    const config = readAdminGitHubConfig()
+    if (!config) return { configured: false, canPublish: false, repository: 'Pizzha541/testmodpack' }
+    try {
+        return await verifyAdminGitHubConfig(config)
+    } catch (error) {
+        return { configured: false, canPublish: false, credentialStored: true, repository: 'Pizzha541/testmodpack', code: error.code || 'github_verification_failed', error: summarizeError(error) }
+    }
+})
+
+ipcMain.handle('admin-save-github-token', async (_event, payload = {}) => {
+    await requireLocalAdminSession()
+    const token = String(payload.token || '').trim()
+    if (!/^(?:github_pat_|ghp_)[A-Za-z0-9_]{20,255}$/.test(token)) throw new Error('El token de GitHub no tiene un formato reconocido.')
+    const config = { owner: 'Pizzha541', repo: 'testmodpack', token }
+    const verified = await verifyAdminGitHubConfig(config)
+    if (!saveSecureJson(ADMIN_GITHUB_FILE, config)) throw new Error('Windows no permitió guardar la credencial de forma cifrada.')
+    return verified
+})
+
+ipcMain.handle('admin-publish-release', async (_event, payload = {}) => publishAdminDraft(payload))
+
+ipcMain.handle('admin-delete-project', async (_event, payload = {}) => {
+    await requireLocalAdminSession()
+    const projectId = String(payload.projectId || '').slice(0, 64)
+    const confirmSlug = String(payload.confirmSlug || '').slice(0, 100)
+    if (!projectId || !confirmSlug) throw new Error('Faltan el proyecto y la confirmación escrita.')
+    const action = async (type, data = {}) => executeBackend('/v1/admin/actions', 'POST', { action: type, requestId: `delete-${type.split('.').pop()}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`, targetId: projectId, resource: 'project', data })
+    const planResult = await action('project.delete.plan')
+    const plan = planResult.resource || {}
+    if (plan.slug !== confirmSlug) throw new Error(`Escribe exactamente ${plan.slug || 'el slug indicado'} para confirmar.`)
+    const releases = []
+    if ((plan.releaseTags || []).length) {
+        const config = readAdminGitHubConfig()
+        if (!config) throw new Error('Este proyecto tiene Releases vinculadas. Configura una credencial GitHub válida antes de eliminarlo.')
+        await verifyAdminGitHubConfig(config)
+        for (const tag of plan.releaseTags) {
+            try {
+                const response = await githubAdminRequest('GET', `https://api.github.com/repos/${config.owner}/${config.repo}/releases/tags/${encodeURIComponent(tag)}`, { headers: githubAdminHeaders(config.token), timeout: 20000 })
+                if (response.data?.tag_name === tag && response.data?.id) releases.push({ id: response.data.id, tag })
+            } catch (error) {
+                if (error.response?.status !== 404) throw error
+            }
+        }
+    }
+    const preparedResult = await action('project.delete.prepare', { confirmSlug, allowActive: Boolean(payload.allowActive) })
+    const prepared = preparedResult.resource || {}
+    try {
+        const config = releases.length ? readAdminGitHubConfig() : null
+        for (const release of releases) await githubAdminRequest('DELETE', `https://api.github.com/repos/${config.owner}/${config.repo}/releases/${release.id}`, { headers: githubAdminHeaders(config.token), timeout: 20000 })
+    } catch (error) {
+        try { await action('project.delete.abort', { jobId: prepared.jobId, reason: 'github_cleanup_failed' }) } catch {}
+        throw new Error(`GitHub no completó la limpieza y Appwrite restauró el proyecto: ${summarizeError(error)}`)
+    }
+    const committed = await action('project.delete.commit', { jobId: prepared.jobId })
+    await fetchRemoteConfig()
+    return { ok: true, projectId, slug: plan.slug, counts: plan.counts, deletedReleases: releases.map((item) => item.tag), jobId: prepared.jobId, result: committed.resource, catalogSynced: !remoteServerList.some((item) => item.id === plan.slug) }
+})
+
+ipcMain.on('admin-action', async (event, payload = {}) => {
+    try {
+        const action = normalizeAdminAction(payload)
+        await ensureBackendSession()
+        let result
+        if (action.type === 'admin.refresh') result = await executeBackend('/v1/admin')
+        else if (action.type === 'resource.list') result = await executeBackend(`/v1/admin/${encodeURIComponent(action.resource)}?q=${encodeURIComponent(action.query || '')}`)
+        else result = await executeBackend('/v1/admin/actions', 'POST', { action: action.type, requestId: action.requestId, targetId: action.targetId, resource: action.resource, data: action.data })
+        let catalogRefreshed = null
+        if (/^(?:project|version|file|news)\./.test(action.type)) {
+            try {
+                await fetchRemoteConfig()
+                catalogRefreshed = contentSource !== 'appwrite-unavailable'
+            } catch (refreshError) {
+                catalogRefreshed = false
+                log(`La acción ${action.type} terminó, pero el catálogo no pudo refrescarse: ${summarizeError(refreshError)}`)
+            }
+        }
+        event.reply('admin-action-result', { requestId: action.requestId, ok: true, result, catalogRefreshed })
+    } catch (error) {
+        event.reply('admin-action-result', { requestId: String(payload.requestId || ''), ok: false, code: error.code || 'request_rejected', message: summarizeError(error) })
+    }
+})
+}
 
 ipcMain.on('pause-current-download', () => {
     if (activeDownloadStream && !currentDownloadPaused) {
