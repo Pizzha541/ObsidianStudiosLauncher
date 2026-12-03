@@ -29,7 +29,9 @@ let activePlaySession = null
 let latestAccessRequestId = 0
 const discordRoleCache = new Map()
 const discordRoleRequests = new Map()
+const ownerOverrideSessions = new Map()
 const DISCORD_ROLE_CACHE_MS = 30000
+const OWNER_OVERRIDE_TTL_MS = 15 * 60 * 1000
 
 let currentProject = null
 let selectedRAM = '4G'
@@ -89,6 +91,7 @@ const PROFILE_SKINS_DIR = path.join(DATA_DIR, 'profile-skins')
 const ADMIN_DRAFTS_DIR = path.join(DATA_DIR, 'admin-modpack-drafts')
 const ADMIN_GITHUB_FILE = path.join(DATA_DIR, 'admin-github.secure.json')
 const ADMIN_PUBLISH_DIR = path.join(DATA_DIR, 'admin-publish')
+const OWNER_OVERRIDE_FILE = path.join(DATA_DIR, 'owner-override.secure.json')
 const SKIN_LIBRARY_FILE = path.join(PROFILE_SKINS_DIR, 'library.json')
 const DEFAULT_SKIN_ASSETS = {
     steve: { id: 'steve', name: 'Steve', variant: 'classic', filePath: path.join(__dirname, 'src', 'assets', 'skins', 'defaults', 'steve.png') },
@@ -748,6 +751,50 @@ function readSecureJson(file) {
     if (!safeStorage.isEncryptionAvailable()) throw new Error('El almacenamiento seguro de Windows no esta disponible.')
     const decrypted = safeStorage.decryptString(Buffer.from(String(parsed.data || ''), 'base64'))
     return JSON.parse(decrypted)
+}
+
+function createOwnerOverrideSecret(value) {
+    const key = String(value || '')
+    if (key.length < 12 || key.length > 128) throw new Error('La clave de propietario debe tener entre 12 y 128 caracteres.')
+    const salt = crypto.randomBytes(16)
+    const hash = crypto.scryptSync(key, salt, 32)
+    return { salt: salt.toString('hex'), hash: hash.toString('hex'), updatedAt: new Date().toISOString() }
+}
+
+function readOwnerOverrideSecret() {
+    try {
+        if (!fs.existsSync(OWNER_OVERRIDE_FILE)) return null
+        const secret = readSecureJson(OWNER_OVERRIDE_FILE)
+        return /^[a-f0-9]{32}$/i.test(String(secret?.salt || '')) && /^[a-f0-9]{64}$/i.test(String(secret?.hash || '')) ? secret : null
+    } catch (error) {
+        log(`No se pudo leer la clave local de propietario: ${error.message}`)
+        return null
+    }
+}
+
+function verifyOwnerOverrideSecret(value, secret = readOwnerOverrideSecret()) {
+    if (!secret) return false
+    try {
+        const expected = Buffer.from(secret.hash, 'hex')
+        const actual = crypto.scryptSync(String(value || ''), Buffer.from(secret.salt, 'hex'), expected.length)
+        return expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
+    } catch (error) {
+        return false
+    }
+}
+
+function isOwnerOverrideUnlocked(projectId) {
+    const id = String(projectId || '')
+    const expiresAt = Number(ownerOverrideSessions.get(id) || 0)
+    if (expiresAt > Date.now()) return true
+    ownerOverrideSessions.delete(id)
+    return false
+}
+
+async function requireBackendOwner() {
+    await ensureBackendSession()
+    await executeBackend('/v1/admin')
+    return true
 }
 
 function readPlaytime() {
@@ -1946,8 +1993,52 @@ function saveLocalInstances(list) {
     writeFileAtomic(LOCAL_INSTANCES_FILE, JSON.stringify(safeList, null, 2))
 }
 
+function readOrphanedInstalledInstances(knownProjects = []) {
+    const instancesRoot = path.join(DATA_DIR, 'instancias')
+    if (!fs.existsSync(instancesRoot)) return []
+    const knownIds = new Set((Array.isArray(knownProjects) ? knownProjects : []).map((project) => String(project?.id || '')))
+    const recovered = []
+    for (const entry of readDirEntries(instancesRoot)) {
+        if (!entry.isDirectory()) continue
+        const instanceRoot = safeJoin(instancesRoot, entry.name)
+        const manifestPath = path.join(instanceRoot, 'obsidian-instance.json')
+        const versionsPath = path.join(instanceRoot, 'game', 'versions')
+        if (!fs.existsSync(manifestPath) || !fs.existsSync(versionsPath)) continue
+        try {
+            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+            const id = sanitizeProjectId(manifest?.id || entry.name, entry.name)
+            if (!id || knownIds.has(id)) continue
+            const project = normalizeProject({
+                ...manifest,
+                id,
+                name: manifest?.name || entry.name,
+                description: manifest?.description || 'Esta instancia sigue instalada, pero ya no aparece en el catálogo de Obsidian Studios.',
+                bg_image: manifest?.bg_image || '',
+                modpack_url: '',
+                status: 'removed'
+            })
+            recovered.push({
+                ...project,
+                source: 'installed-orphan',
+                orphaned: true,
+                catalog_removed: true,
+                maintenance: false,
+                requires_code: false,
+                discord_role_id: '',
+                isInstalled: true
+            })
+            knownIds.add(id)
+        } catch (error) {
+            log(`No se pudo recuperar la instancia retirada ${entry.name}: ${error.message}`)
+        }
+    }
+    return recovered
+}
+
 function refreshCombinedCatalog() {
-    cachedServerList = [...remoteServerList, ...localServerList]
+    const activeProjects = [...remoteServerList, ...localServerList]
+    const orphanedProjects = readOrphanedInstalledInstances(activeProjects)
+    cachedServerList = [...activeProjects, ...orphanedProjects]
     sendToRenderer('catalog-message', remoteCatalogMessage)
     sendToRenderer('content-news', remoteNewsList)
     sendToRenderer('content-status', { source: contentSource, projects: remoteServerList.length, news: remoteNewsList.length })
@@ -2330,7 +2421,8 @@ function getInstanceState(project) {
         isInstalled,
         installedVersion,
         projectVersion,
-        isUpdateAvailable: Boolean(isInstalled && installedVersion !== projectVersion)
+        isUpdateAvailable: Boolean(!project?.orphaned && isInstalled && installedVersion !== projectVersion),
+        ownerOverrideUnlocked: Boolean(project?.orphaned && isOwnerOverrideUnlocked(project.id))
     }
 }
 
@@ -2549,6 +2641,8 @@ async function saveInstanceManifest(project) {
         manifest_schema_version: 2,
         id: project.id,
         name: project.name,
+        description: project.description || '',
+        bg_image: project.bg_image || '',
         project_version: project.project_version || '1.0.0',
         minecraft_version: project.minecraft_version,
         loader: project.loader,
@@ -3430,7 +3524,11 @@ ipcMain.on('delete-local-instance', (event, projectId) => {
 
 function findCatalogProject(projectId) {
     const id = String(projectId || '')
-    return cachedServerList.find((item) => item.id === id) || localServerList.find((item) => item.id === id) || (!id || currentProject?.id === id ? currentProject : null)
+    const project = cachedServerList.find((item) => item.id === id) || localServerList.find((item) => item.id === id) || (!id || currentProject?.id === id ? currentProject : null)
+    if (project?.orphaned && !isOwnerOverrideUnlocked(project.id)) {
+        throw Object.assign(new Error('La instancia fue retirada del catálogo. Solo puedes eliminarla o desbloquearla como propietario.'), { code: 'orphan_locked' })
+    }
+    return project
 }
 
 function updateLocalProjectConfig(projectId, updates = {}) {
@@ -3901,6 +3999,42 @@ ipcMain.on('refresh-minecraft-profile', async () => {
     }
 })
 
+ipcMain.handle('owner-override', async (_event, payload = {}) => {
+    const action = String(payload.action || 'status')
+    const projectId = String(payload.projectId || '')
+    const project = cachedServerList.find((item) => item.id === projectId)
+    if (!project?.orphaned) throw new Error('El desbloqueo de propietario solo se admite para una instancia retirada del catálogo.')
+    const configured = Boolean(readOwnerOverrideSecret())
+    if (action === 'status') return { configured, unlocked: isOwnerOverrideUnlocked(projectId), expiresAt: ownerOverrideSessions.get(projectId) || 0 }
+
+    await requireBackendOwner()
+    if (action === 'configure') {
+        if (configured) throw new Error('La clave de propietario ya está configurada. Usa la opción de cambiar clave.')
+        const secret = createOwnerOverrideSecret(payload.newKey)
+        if (!saveSecureJson(OWNER_OVERRIDE_FILE, secret)) throw new Error('Windows no permitió guardar la clave de propietario de forma segura.')
+        ownerOverrideSessions.set(projectId, Date.now() + OWNER_OVERRIDE_TTL_MS)
+    } else if (action === 'change') {
+        const current = readOwnerOverrideSecret()
+        if (!current || !verifyOwnerOverrideSecret(payload.currentKey, current)) throw new Error('La clave actual de propietario no es correcta.')
+        const secret = createOwnerOverrideSecret(payload.newKey)
+        if (!saveSecureJson(OWNER_OVERRIDE_FILE, secret)) throw new Error('Windows no permitió actualizar la clave de propietario.')
+        ownerOverrideSessions.clear()
+        ownerOverrideSessions.set(projectId, Date.now() + OWNER_OVERRIDE_TTL_MS)
+    } else if (action === 'unlock') {
+        const current = readOwnerOverrideSecret()
+        if (!current) throw new Error('La clave de propietario todavía no está configurada.')
+        if (!verifyOwnerOverrideSecret(payload.key, current)) throw new Error('La clave de propietario no es correcta.')
+        ownerOverrideSessions.set(projectId, Date.now() + OWNER_OVERRIDE_TTL_MS)
+    } else {
+        throw new Error('Acción de propietario no permitida.')
+    }
+
+    currentProject = project
+    const state = getInstanceState(project)
+    log(`Acceso temporal de propietario concedido para [${project.name}] durante 15 minutos.`)
+    return { configured: true, unlocked: true, expiresAt: ownerOverrideSessions.get(projectId), project: { ...project, ...state } }
+})
+
 ipcMain.on('recheck-discord-access', async (event, data = {}) => {
     const requestId = Number(data.requestId || 0)
     if (requestId) latestAccessRequestId = requestId
@@ -3910,6 +4044,16 @@ ipcMain.on('recheck-discord-access', async (event, data = {}) => {
         return
     }
     const responseMeta = { serverId: project.id, requestId }
+    if (project.orphaned) {
+        const unlocked = isOwnerOverrideUnlocked(project.id)
+        if (unlocked) {
+            currentProject = project
+            event.reply('access-granted', { project, ...getInstanceState(project), ...responseMeta })
+        } else {
+            event.reply('access-denied', { ...responseMeta, code: 'orphan_locked', message: 'Esta instancia fue retirada del catálogo. Solo puedes eliminarla o usar el desbloqueo de propietario.' })
+        }
+        return
+    }
     if (!discordUser) {
         log('Discord no esta vinculado. Pulsa Vincular Discord e inicia sesion otra vez.')
         event.reply('access-denied', responseMeta)
@@ -3937,6 +4081,17 @@ ipcMain.on('request-server-access', async (event, data) => {
     if (requestId) latestAccessRequestId = requestId
     const project = cachedServerList.find((server) => server.id === serverId)
     if (!project) return
+
+    if (project.orphaned) {
+        const responseMeta = { serverId: project.id, requestId }
+        if (!isOwnerOverrideUnlocked(project.id)) {
+            event.reply('access-denied', { ...responseMeta, code: 'orphan_locked', message: 'Esta instancia fue retirada del catálogo. Solo puedes eliminarla o usar el desbloqueo de propietario.' })
+            return
+        }
+        currentProject = project
+        event.reply('access-granted', { project, ...getInstanceState(project), ...responseMeta })
+        return
+    }
 
     let hasAccess = false
     let method = ''
@@ -4492,6 +4647,10 @@ ipcMain.on('install-pack', async () => {
         log('Selecciona y desbloquea una instancia antes de instalar.')
         return
     }
+    if (currentProject.orphaned) {
+        log('Esta instancia fue retirada del catálogo y no puede instalarse ni actualizarse desde el Launcher.')
+        return
+    }
     if (installInProgress) {
         log('Ya hay una instalacion en curso. Espera a que termine.')
         return
@@ -4648,6 +4807,10 @@ ipcMain.on('launch-game', async () => {
         log('No hay ninguna instancia activa. Selecciona una instancia y desbloqueala antes de jugar.')
         return
     }
+    if (currentProject.orphaned && !isOwnerOverrideUnlocked(currentProject.id)) {
+        log('Esta instancia fue retirada del catálogo. Solo puedes eliminarla o desbloquearla temporalmente como propietario.')
+        return
+    }
     if (installInProgress) {
         log('No se puede iniciar mientras hay una instalacion en curso.')
         return
@@ -4799,16 +4962,17 @@ ipcMain.on('open-game-folder', async () => {
 })
 
 ipcMain.on('open-instance-folder', async (event, data = {}) => {
-    const project = findCatalogProject(data.projectId) || currentProject
-    if (!project?.id) {
-        log('Selecciona una instancia antes de abrir su carpeta.')
-        return
+    try {
+        const project = findCatalogProject(data.projectId) || currentProject
+        if (!project?.id) throw new Error('Selecciona una instancia antes de abrir su carpeta.')
+        const gamePath = path.join(getInstanceBasePath(project), 'game')
+        if (!fs.existsSync(gamePath)) fs.mkdirSync(gamePath, { recursive: true })
+        const errorMessage = await shell.openPath(gamePath)
+        if (errorMessage) throw new Error(errorMessage)
+        log('Carpeta abierta: ' + project.name)
+    } catch (error) {
+        log('No se pudo abrir la carpeta de la instancia: ' + error.message)
     }
-    const gamePath = path.join(getInstanceBasePath(project), 'game')
-    if (!fs.existsSync(gamePath)) fs.mkdirSync(gamePath, { recursive: true })
-    const errorMessage = await shell.openPath(gamePath)
-    if (errorMessage) log('No se pudo abrir la carpeta de la instancia: ' + errorMessage)
-    else log('Carpeta abierta: ' + project.name)
 })
 
 ipcMain.on('delete-instance', (event, data = {}) => {
@@ -4829,11 +4993,17 @@ ipcMain.on('delete-instance', (event, data = {}) => {
     const instancePath = getInstanceBasePath(project)
     if (!fs.existsSync(instancePath)) {
         log(`La instancia [${project.name}] no tiene archivos locales.`)
+        ownerOverrideSessions.delete(project.id)
+        if (currentProject?.id === project.id) currentProject = null
+        refreshCombinedCatalog()
         event.reply('instance-deleted', { project, ...getInstanceState(project) })
         return
     }
 
     fs.rmSync(instancePath, { recursive: true, force: true })
+    ownerOverrideSessions.delete(project.id)
+    if (currentProject?.id === project.id) currentProject = null
+    refreshCombinedCatalog()
     log(`Instancia local eliminada: ${project.name}.`)
     event.reply('instance-deleted', { project, ...getInstanceState(project) })
 })

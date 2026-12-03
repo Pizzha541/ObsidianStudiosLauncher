@@ -278,6 +278,31 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 250))
     const socialImage = await win.webContents.capturePage()
     fs.writeFileSync(socialScreenshotPath, socialImage.toPNG())
+    win.webContents.send('all-servers-info', [...projects, {
+        id: 'retired-pack', name: 'Instancia retirada', description: 'Conservada desde el manifiesto local.',
+        minecraft_version: '1.21.1', loader: 'neoforge', loader_version: '21.1.1', project_version: '1.0.0',
+        orphaned: true, catalog_removed: true, isInstalled: true, ownerOverrideUnlocked: false
+    }])
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const orphanLayout = await win.webContents.executeJavaScript(`(() => {
+        const card = document.querySelector('[data-server-id="retired-pack"]');
+        card?.click();
+        const more = card?.querySelector('.card-more-action');
+        more?.click();
+        return {
+            visible: Boolean(card),
+            state: card?.dataset.status,
+            quickAction: card?.querySelector('.card-quick-action')?.getAttribute('title'),
+            accessAction: document.getElementById('access-role-button')?.textContent.trim(),
+            codeHidden: document.getElementById('access-code-box')?.hidden === true,
+            contextActions: Array.from(document.querySelectorAll('#instance-context-menu button')).map((button) => button.textContent.trim()),
+            playHidden: getComputedStyle(document.getElementById('game-action-button')).display === 'none',
+            installHidden: getComputedStyle(document.querySelector('.btn.install')).display === 'none'
+        };
+    })()`)
+    if (!orphanLayout.visible || orphanLayout.state !== 'orphaned' || orphanLayout.quickAction !== 'Eliminar' || orphanLayout.accessAction !== 'Desbloqueo propietario' || !orphanLayout.codeHidden || orphanLayout.contextActions.join('|') !== 'Desbloqueo propietario|Eliminar instalación' || !orphanLayout.playHidden || !orphanLayout.installHidden) throw new Error(`Fallo de instancia retirada: ${JSON.stringify(orphanLayout)}`)
+    win.webContents.send('all-servers-info', projects)
+    await new Promise((resolve) => setTimeout(resolve, 80))
     const adminRemovedLayout = await win.webContents.executeJavaScript(`({
         tab: Boolean(document.getElementById('tab-admin')),
         view: Boolean(document.getElementById('view-admin')),
@@ -381,7 +406,7 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 250))
     const settingsImage = await win.webContents.capturePage()
     fs.writeFileSync(settingsScreenshotPath, settingsImage.toPNG())
-    const report = { ...layout, catalogRefresh, privateAccessLayout, adminRemovedLayout, actionButtons: { ...actionButtons, installingLabel, stopState, playState }, filterLayout, compactLayout, interactions, socialLayout, diagnosticLayout, clipboardTest: { copied: clipboardTest.copied, markdown: clipboardTest.markdown, emoji: clipboardTest.emoji, compact: clipboardTest.compact }, screenshot: screenshotPath, filtersScreenshot: filtersScreenshotPath, compactScreenshot: compactScreenshotPath, socialScreenshot: socialScreenshotPath, settingsScreenshot: settingsScreenshotPath }
+    const report = { ...layout, catalogRefresh, privateAccessLayout, orphanLayout, adminRemovedLayout, actionButtons: { ...actionButtons, installingLabel, stopState, playState }, filterLayout, compactLayout, interactions, socialLayout, diagnosticLayout, clipboardTest: { copied: clipboardTest.copied, markdown: clipboardTest.markdown, emoji: clipboardTest.emoji, compact: clipboardTest.compact }, screenshot: screenshotPath, filtersScreenshot: filtersScreenshotPath, compactScreenshot: compactScreenshotPath, socialScreenshot: socialScreenshotPath, settingsScreenshot: settingsScreenshotPath }
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2))
     console.log(JSON.stringify(report, null, 2))
     win.destroy()

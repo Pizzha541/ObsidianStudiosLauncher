@@ -17,6 +17,7 @@ Launcher de escritorio de Obsidian Studios para instalar, administrar y ejecutar
 - Filtros por acceso/estado, orden del catalogo, diagnostico y logs persistentes.
 - Informe de soporte compacto en Markdown para Discord, copiado mediante el portapapeles nativo y redactado para no incluir secretos.
 - Backend social conectado a Appwrite con identidad Minecraft verificada y JWT corto.
+- Recuperación de instalaciones retiradas del catálogo, bloqueadas para cualquier acción salvo eliminar; el propietario autorizado dispone de un desbloqueo local temporal.
 
 ## Requisitos de desarrollo
 

@@ -47,6 +47,65 @@ La interfaz anterior no terminó de implementar correctamente este comportamient
 
 Nada de lo anterior se ha eliminado de Appwrite ni del almacenamiento local al retirar la pantalla.
 
+## Arquitectura que utilizaba Administración
+
+### Launcher Electron
+
+- `src/index.html` contenía la vista de Obsidian Control.
+- `src/renderer.js` mantenía el editor visual, borradores, noticias, códigos y resultados de publicación.
+- `preload.js` exponía únicamente una lista permitida de canales IPC.
+- `main.js` realizaba importaciones, análisis de archivos, cifrado local, descargas externas y publicación en GitHub.
+- `src/main/admin-contract.js` validaba nombres y estructura de acciones.
+- `src/main/modpack-admin.js` analizaba ZIP/MRPACK, normalizaba rutas, calculaba hashes y generaba manifiestos.
+- `src/main/manifest-v2.js` aplicaba archivos mediante staging, preservación y rollback.
+
+### APIs y servicios
+
+- **Appwrite REST/Functions:** autenticación, catálogo, noticias, perfiles, permisos, códigos y auditoría.
+- **Minecraft Services API:** comprobación de la identidad Minecraft auténtica obtenida mediante Microsoft.
+- **Discord API:** vínculo de la cuenta y comprobación del servidor/rol administrativo en backend.
+- **GitHub Releases API:** creación de releases, carga de ZIP/manifiesto y publicación final.
+- **Modrinth API:** resolución de dependencias y archivos externos de MRPACK.
+- **Electron `safeStorage`:** cifrado en Windows de la credencial local de GitHub y configuraciones sensibles.
+
+### Endpoints preparados
+
+- `GET /v1/catalog` y `GET /v1/news`: contenido público filtrado.
+- `POST /v1/auth/minecraft`: intercambio de identidad Minecraft por una sesión corta.
+- `POST /v1/auth/discord/link`: vínculo Discord y validación administrativa.
+- `POST /v1/access/unlock`: validación backend de códigos de proyecto.
+- `GET /v1/admin`: estado administrativo y capacidades autorizadas.
+- `GET /v1/admin/:resource`: listados protegidos.
+- `POST /v1/admin/actions`: operaciones de proyectos, versiones, noticias, códigos, usuarios y auditoría.
+
+### Tablas principales utilizadas
+
+El esquema de 20 tablas incluía perfiles e identidades, amistades, solicitudes, bloqueos, presencia, conversaciones, miembros, mensajes, notificaciones, proyectos, versiones, archivos, códigos de acceso, permisos concedidos, noticias, roles administrativos, reportes, auditoría, trabajos de eliminación y límites de solicitudes.
+
+### Seguridad prevista
+
+- La identidad principal era Microsoft/Minecraft verificada; el cliente no podía proclamarse administrador.
+- Discord aportaba el rol administrativo, pero la autorización se comprobaba en la Function.
+- Los códigos se almacenaban con `scrypt` y salt; nunca en el catálogo público.
+- Los JWT eran de corta duración y los secretos permanecían en variables de Function o cifrados localmente.
+- La publicación se preparaba como draft antes de activar una versión.
+- La eliminación remota usaba `plan`, `prepare`, `commit` y `abort` para reducir borrados accidentales.
+
+## Instancias retiradas del catálogo
+
+Desde la versión 1.1.01, el Launcher vuelve a descubrir una instalación mediante su archivo local `obsidian-instance.json` aunque el proyecto desaparezca del catálogo. Se muestra como **Retirada** y, por defecto, únicamente permite eliminar sus archivos.
+
+El desbloqueo excepcional de propietario no contiene una contraseña en GitHub:
+
+- exige que Appwrite confirme la autorización administrativa real;
+- permite crear una clave local de al menos 12 caracteres;
+- guarda solamente un derivado `scrypt`, dentro de un archivo cifrado con `safeStorage`;
+- nunca registra ni envía esa clave a Appwrite;
+- concede acceso temporal durante 15 minutos;
+- permite cambiar la clave comprobando primero la anterior.
+
+Por esta razón `ObsidianPIzzha25` puede elegirse manualmente si se desea, pero no se incluye como valor predeterminado ni aparece en el código público.
+
 ## Problemas encontrados
 
 - Los borradores locales y los proyectos remotos se mostraban juntos sin distinguir suficientemente su origen.
@@ -77,6 +136,7 @@ Según la instalación habitual, los borradores y la credencial cifrada se encue
 - `data/admin-modpack-drafts`
 - `data/admin-github.secure.json`
 - `data/admin-publish`
+- `data/owner-override.secure.json` (solo después de configurar el desbloqueo de propietario)
 
 La credencial permanece cifrada mediante Electron y no se incluye en este documento. No se deben copiar esos archivos a GitHub ni a registros de soporte.
 

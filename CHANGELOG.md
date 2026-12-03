@@ -18,6 +18,8 @@
 - Soporte y Servicios ahora usan resúmenes compactos con detalles bajo demanda.
 - El portapapeles usa IPC nativo de Electron, confirma la escritura en Windows y muestra errores reales.
 - El informe para soporte incluye sistema, CPU, GPU, RAM, arquitectura, pantalla, almacenamiento, Electron, Minecraft, servicios y errores recientes redactados.
+- Las instancias instaladas que desaparecen del catálogo siguen visibles como retiradas y solo permiten eliminarse.
+- Añadido un desbloqueo temporal de propietario con autorización backend, clave local cifrada y duración de 15 minutos; no existe ninguna clave incrustada en el código.
 
 ## 1.1.0 - 2026-11-25
 

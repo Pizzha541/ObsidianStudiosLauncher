@@ -942,6 +942,12 @@ async function copyTextSafely(value, options = {}) {
 
 function getProjectStatus(project = {}, state = {}) {
     const rawStatus = String(project.status || '').toLowerCase()
+    if (project.orphaned) {
+        const unlocked = Boolean(project.ownerOverrideUnlocked || state.ownerOverrideUnlocked)
+        return unlocked
+            ? { mode: 'ready', label: 'Propietario', action: 'Jugar' }
+            : { mode: 'orphaned', label: 'Retirada', action: 'Eliminar' }
+    }
     if (project.maintenance || rawStatus === 'maintenance' || rawStatus === 'mantenimiento' || rawStatus === 'disabled') {
         return { mode: 'maintenance', label: 'No disponible', action: 'Mantenimiento' }
     }
@@ -1525,26 +1531,33 @@ function renderProjectPreview(project) {
     const status = getProjectStatus(project)
     heroTitle.innerText = project?.name || 'Selecciona una instancia'
     heroDesc.innerText = project
-        ? `${project.description || 'Sin descripcion disponible.'}${status.mode === 'maintenance' ? `\n${getMaintenanceMessage(project)}` : `\nProyecto v${project.project_version || '1.0.0'}`}`
+        ? `${project.description || 'Sin descripcion disponible.'}${status.mode === 'orphaned' ? '\nConservada únicamente para que puedas eliminar sus archivos locales.' : status.mode === 'maintenance' ? `\n${getMaintenanceMessage(project)}` : `\nProyecto v${project.project_version || '1.0.0'}`}`
         : 'Elige una instancia del catalogo para ver sus detalles.'
     setHeroImage(project)
     renderHeroDetails(project)
     renderChangelog(project)
     renderTrailerAvailability(project)
     renderAccessOptions(project)
-    setHeroAccess(project && isRestricted(project) ? 'Acceso privado' : 'Acceso publico', project && isRestricted(project) ? 'locked' : 'public')
-    setLaunchStatus(project ? (status.mode === 'maintenance' ? 'Instancia en mantenimiento' : 'Comprobando acceso') : 'Lista para seleccionar', status.mode === 'maintenance' ? 'maintenance' : 'checking')
+    setHeroAccess(project?.orphaned ? 'Retirada del catálogo' : project && isRestricted(project) ? 'Acceso privado' : 'Acceso publico', project?.orphaned ? 'locked' : project && isRestricted(project) ? 'locked' : 'public')
+    setLaunchStatus(project ? (status.mode === 'orphaned' ? 'Solo disponible para eliminar' : status.mode === 'maintenance' ? 'Instancia en mantenimiento' : 'Comprobando acceso') : 'Lista para seleccionar', status.mode === 'orphaned' ? 'locked' : status.mode === 'maintenance' ? 'maintenance' : 'checking')
     setAccessPendingButtonState(project, status)
     renderCatalogStats()
 }
 
 function renderAccessOptions(project) {
+    const orphaned = Boolean(project?.orphaned)
     const hasCode = Boolean(project?.requires_code || project?.codigo_acceso)
     const hasRole = Boolean(project?.discord_role_id)
-    if (accessCodeBox) accessCodeBox.hidden = !hasCode
-    if (accessRoleButton) accessRoleButton.hidden = !hasRole
+    if (accessCodeBox) accessCodeBox.hidden = orphaned || !hasCode
+    if (accessRoleButton) {
+        accessRoleButton.hidden = !orphaned && !hasRole
+        accessRoleButton.innerText = orphaned ? 'Desbloqueo propietario' : 'Comprobar rol'
+        accessRoleButton.onclick = orphaned ? () => window.unlockRemovedInstance(project.id) : () => window.recheckDiscordAccess()
+    }
     if (accessHelp) {
-        accessHelp.innerText = !project
+        accessHelp.innerText = orphaned
+            ? 'Esta instancia ya no existe en el catálogo. Puedes eliminarla; el propietario verificado puede desbloquearla temporalmente.'
+            : !project
             ? 'Selecciona una instancia para comprobar su acceso.'
             : hasCode && hasRole
                 ? 'Usa la clave privada o comprueba tu rol de Discord.'
@@ -1586,7 +1599,7 @@ function isCurrentAccessResponse(data = {}) {
 }
 
 function renderMinecraftConfigSourceOptions() {
-    const projects = currentServers.filter((project) => project && project.id)
+    const projects = currentServers.filter((project) => project && project.id && (!project.orphaned || project.ownerOverrideUnlocked))
     const options = projects.map((project) => '<option value="' + escapeHtml(project.id) + '">' + escapeHtml(project.name || project.id) + '</option>').join('')
     if (configTargetInstance) {
         configTargetInstance.innerHTML = options || '<option value="">Sin instancias</option>'
@@ -1614,7 +1627,11 @@ function openInstanceContextMenu(event, server) {
     event.stopPropagation()
     contextMenuProjectId = server.id
     const status = getProjectStatus(server)
-    instanceContextMenu.innerHTML = '<button onclick="openSelectedInstanceFolder(contextMenuProjectId); closeInstanceContextMenu()">Carpeta</button><button onclick="openInstanceContent(contextMenuProjectId); closeInstanceContextMenu()">Contenido</button><button onclick="recheckProjectAccess(contextMenuProjectId); closeInstanceContextMenu()">Comprobar acceso</button>' + (['ready', 'update'].includes(status.mode) ? '<button class="danger" onclick="eliminarInstancia(contextMenuProjectId); closeInstanceContextMenu()">Eliminar instalacion</button>' : '')
+    if (server.orphaned && !server.ownerOverrideUnlocked) {
+        instanceContextMenu.innerHTML = '<button onclick="unlockRemovedInstance(contextMenuProjectId); closeInstanceContextMenu()">Desbloqueo propietario</button><button class="danger" onclick="eliminarInstancia(contextMenuProjectId); closeInstanceContextMenu()">Eliminar instalación</button>'
+    } else {
+        instanceContextMenu.innerHTML = '<button onclick="openSelectedInstanceFolder(contextMenuProjectId); closeInstanceContextMenu()">Carpeta</button><button onclick="openInstanceContent(contextMenuProjectId); closeInstanceContextMenu()">Contenido</button>' + (server.orphaned ? '<button onclick="changeOwnerOverrideKey(contextMenuProjectId); closeInstanceContextMenu()">Cambiar clave de propietario</button>' : '<button onclick="recheckProjectAccess(contextMenuProjectId); closeInstanceContextMenu()">Comprobar acceso</button>') + (['ready', 'update'].includes(status.mode) ? '<button class="danger" onclick="eliminarInstancia(contextMenuProjectId); closeInstanceContextMenu()">Eliminar instalacion</button>' : '')
+    }
     instanceContextMenu.style.left = Math.min(event.clientX, window.innerWidth - 230) + 'px'
     instanceContextMenu.style.top = Math.min(event.clientY, window.innerHeight - 170) + 'px'
     instanceContextMenu.classList.add('open')
@@ -1625,6 +1642,7 @@ function getCardActionIcon(mode) {
     if (mode === 'ready') return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg>'
     if (mode === 'update') return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5a7 7 0 0 1 6.2 3.8L20 7v5h-5l1.8-1.8A5 5 0 1 0 17 15h2.2A7 7 0 1 1 12 5z"/></svg>'
     if (mode === 'maintenance' || mode === 'error') return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v9h-2zm0 11h2v2h-2zM12 2l10 19H2z"/></svg>'
+    if (mode === 'orphaned') return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-1 13H8zm2-3h6l1 2H8z"/></svg>'
     return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v10l3.5-3.5 1.4 1.4-5.9 5.9-5.9-5.9 1.4-1.4L11 13zm-6 15h14v2H5z"/></svg>'
 }
 
@@ -1633,6 +1651,13 @@ function selectCatalogProject(server, status, action = '') {
     targetServerId = server.id
     document.querySelectorAll('.card').forEach((item) => item.classList.toggle('active', item.dataset.serverId === server.id))
     renderProjectPreview(server)
+    if (status.mode === 'orphaned') {
+        pendingCardAction = null
+        setHeroAccess('Retirada del catálogo', 'locked')
+        setLaunchStatus('Solo disponible para eliminar', 'locked')
+        setButtonState({ canDelete: Boolean(server.isInstalled) })
+        return
+    }
     if (status.mode === 'maintenance') {
         pendingCardAction = null
         setHeroAccess('No disponible', 'locked')
@@ -1666,7 +1691,7 @@ function renderServerCards() {
         card.style.animationDelay = `${Math.min(index * 35, 220)}ms`
         card.innerHTML = `
             <div class="card-media" style="${imageUrl ? `background-image:url('${escapeHtml(imageUrl)}')` : ''}">
-                <span class="card-lock">${locked ? 'Privada' : 'Publica'}</span>
+                <span class="card-lock">${server.orphaned ? 'Retirada' : locked ? 'Privada' : 'Publica'}</span>
             </div>
             <div class="card-body">
                 <div class="card-title">${escapeHtml(server.name)}</div>
@@ -1679,6 +1704,11 @@ function renderServerCards() {
         card.oncontextmenu = (event) => openInstanceContextMenu(event, server)
         card.querySelector('.card-quick-action')?.addEventListener('click', (event) => {
             event.stopPropagation()
+            if (status.mode === 'orphaned') {
+                selectCatalogProject(server, status)
+                window.eliminarInstancia(server.id)
+                return
+            }
             const action = status.mode === 'ready' ? 'play' : ['install', 'update'].includes(status.mode) ? 'install' : ''
             selectCatalogProject(server, status, action)
         })
@@ -1733,6 +1763,10 @@ function initIntro() {
 }
 
 function setAccessPendingButtonState(project = selectedProject, status = getProjectStatus(project)) {
+    if (project?.orphaned && !project.ownerOverrideUnlocked) {
+        setButtonState({ canDelete: Boolean(project.isInstalled) })
+        return
+    }
     setButtonState({
         canDelete: Boolean(project?.isInstalled),
         canInstall: ['install', 'update'].includes(status.mode),
@@ -3270,6 +3304,58 @@ window.checkVersions = function() {
 }
 window.refreshMinecraftProfile = function() { openLogPanel(); ipcRenderer.send('refresh-minecraft-profile') }
 window.chooseLocalSkin = function() { ipcRenderer.send('select-local-skin', { variant: appearanceVariantSelect?.value || skinVariantSelect?.value || 'classic' }) }
+function applyOwnerOverrideResult(result = {}) {
+    if (!result?.project?.id || !result.unlocked) return
+    currentServers = currentServers.map((project) => project.id === result.project.id ? { ...project, ...result.project, ownerOverrideUnlocked: true } : project)
+    selectedProject = currentServers.find((project) => project.id === result.project.id) || result.project
+    targetServerId = selectedProject.id
+    renderProjectPreview(selectedProject)
+    renderServerCards()
+    renderMinecraftConfigSourceOptions()
+    setHeroAccess('Propietario verificado', 'granted')
+    setLaunchStatus('Desbloqueada durante 15 minutos', 'ready')
+    setButtonState({ canPlay: true, canDelete: true })
+}
+window.unlockRemovedInstance = async function(projectId = '') {
+    const project = getProjectById(projectId) || selectedProject
+    if (!project?.orphaned) return
+    try {
+        const status = await ipcRenderer.invoke('owner-override', { action: 'status', projectId: project.id })
+        let result
+        if (!status.configured) {
+            const newKey = window.prompt('Crea una clave local de propietario (mínimo 12 caracteres). Solo podrá configurarla una cuenta autorizada por el backend.')
+            if (!newKey) return
+            const confirmation = window.prompt('Repite la nueva clave de propietario.')
+            if (newKey !== confirmation) return showToast('Las claves no coinciden.', 'error')
+            result = await ipcRenderer.invoke('owner-override', { action: 'configure', projectId: project.id, newKey })
+        } else {
+            const key = window.prompt('Introduce la clave de propietario para desbloquear esta instancia durante 15 minutos.')
+            if (!key) return
+            result = await ipcRenderer.invoke('owner-override', { action: 'unlock', projectId: project.id, key })
+        }
+        applyOwnerOverrideResult(result)
+        showToast('Instancia desbloqueada temporalmente como propietario.', 'success')
+    } catch (error) {
+        showToast(error?.message || 'No se pudo verificar el acceso de propietario.', 'error')
+    }
+}
+window.changeOwnerOverrideKey = async function(projectId = '') {
+    const project = getProjectById(projectId) || selectedProject
+    if (!project?.orphaned) return
+    const currentKey = window.prompt('Introduce la clave actual de propietario.')
+    if (!currentKey) return
+    const newKey = window.prompt('Introduce la nueva clave de propietario (mínimo 12 caracteres).')
+    if (!newKey) return
+    const confirmation = window.prompt('Repite la nueva clave de propietario.')
+    if (newKey !== confirmation) return showToast('Las claves no coinciden.', 'error')
+    try {
+        const result = await ipcRenderer.invoke('owner-override', { action: 'change', projectId: project.id, currentKey, newKey })
+        applyOwnerOverrideResult(result)
+        showToast('Clave de propietario actualizada.', 'success')
+    } catch (error) {
+        showToast(error?.message || 'No se pudo cambiar la clave de propietario.', 'error')
+    }
+}
 window.recheckProjectAccess = function(projectId = '') {
     const project = getProjectById(projectId) || selectedProject
     if (!project?.id) return showToast('Selecciona una instancia primero.', 'info')
@@ -3286,6 +3372,7 @@ window.recheckDiscordAccess = function() { window.recheckProjectAccess(targetSer
 window.loginDiscord = function() { ipcRenderer.send('login-discord') }
 window.logoutDiscord = function() { ipcRenderer.send('logout-discord'); lastDiscordUser = null; renderDiscordState(); renderServiceStatus() }
 window.instalar = function() {
+    if (selectedProject?.orphaned) return showToast('Una instancia retirada no se puede instalar ni actualizar.', 'error')
     if (selectedProject?.maintenance) return showToast(getMaintenanceMessage(selectedProject), 'error')
     if (selectedProject?.isUpdateAvailable) {
         const message = currentLanguage === 'en'
@@ -3305,7 +3392,7 @@ window.eliminarInstancia = function(projectId = '') {
     setLaunchStatus('Eliminando archivos locales')
     ipcRenderer.send('delete-instance', { serverId: project.id })
 }
-window.jugar = function() { if (selectedProject?.maintenance) return showToast(getMaintenanceMessage(selectedProject), 'error'); openLogPanel(); ipcRenderer.send('launch-game') }
+window.jugar = function() { if (selectedProject?.orphaned && !selectedProject.ownerOverrideUnlocked) return showToast('Solo el propietario verificado puede iniciar una instancia retirada.', 'error'); if (selectedProject?.maintenance) return showToast(getMaintenanceMessage(selectedProject), 'error'); openLogPanel(); ipcRenderer.send('launch-game') }
 window.detenerJuego = function() { ipcRenderer.send('kill-instance') }
 window.runPrimaryGameAction = function() {
     const button = document.getElementById('game-action-button')
@@ -3711,6 +3798,19 @@ ipcRenderer.on('playtime-stats', (event, projects) => {
 })
 
 ipcRenderer.on('instance-deleted', (event, data) => {
+    if (data.project?.orphaned) {
+        currentServers = currentServers.filter((server) => server.id !== data.project.id)
+        if (selectedProject?.id === data.project.id) {
+            selectedProject = null
+            targetServerId = currentServers[0]?.id || null
+            if (currentServers[0]) renderProjectPreview(currentServers[0])
+        }
+        renderServerCards()
+        renderMinecraftConfigSourceOptions()
+        renderServiceStatus()
+        showToast('Instancia retirada eliminada del equipo.', 'success')
+        return
+    }
     selectedProject = { ...(data.project || selectedProject), isInstalled: false, isUpdateAvailable: false }
     currentServers = currentServers.map((server) => server.id === selectedProject.id ? { ...server, isInstalled: false, isUpdateAvailable: false } : server)
     progressBar.style.width = '0%'

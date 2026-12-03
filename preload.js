@@ -121,6 +121,7 @@ const RECEIVE_CHANNELS = new Set([
 
 const INVOKE_CHANNELS = new Set([
     'copy-text',
+    'owner-override',
     'refresh-catalog-now'
 ])
 
