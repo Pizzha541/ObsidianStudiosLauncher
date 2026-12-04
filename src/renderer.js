@@ -203,6 +203,8 @@ let appearanceOperation = { loading: false, action: '', id: '' }
 let appearanceSelection = null
 let lastDiscordUser = null
 let lastDiagnosticReport = ''
+let lastDiagnosticData = null
+let lastBackendReadiness = null
 let lastDownloadState = null
 let socialState = { available: false, reason: 'backend_disabled', friends: [], incomingRequests: [], outgoingRequests: [], blockedUsers: [], notifications: [], conversations: [], capabilities: {} }
 let activeSocialView = 'friends'
@@ -256,6 +258,24 @@ const translations = {
         'diagnostic.title': 'Comprobación del equipo',
         'diagnostic.copy': 'Revisa Java, memoria, instalación, conexión, cuenta y acceso de la instancia seleccionada.',
         'diagnostic.copyReport': 'Copiar para soporte',
+        'diagnostic.reportCopy': 'Informe seguro con diagnóstico y especificaciones del PC.',
+        'diagnostic.correct': 'correctas',
+        'diagnostic.review': 'por revisar',
+        'diagnostic.collecting': 'Recopilando especificaciones...',
+        'diagnostic.ok': 'Correcto',
+        'diagnostic.warn': 'Conviene revisarlo',
+        'diagnostic.help': 'Si algo aparece en amarillo, selecciónalo junto con la consola cuando pidas ayuda. El botón copia un resumen técnico sin contraseñas ni tokens.',
+        'diagnostic.checking': 'Comprobando el equipo...',
+        'services.kicker': 'Servicios',
+        'services.title': 'Servicios y backend',
+        'services.copy': 'Disponibilidad real y configuración de seguridad.',
+        'services.checking': 'Comprobando',
+        'services.checkingAppwrite': 'Comprobando Appwrite...',
+        'services.validating': 'Validando el servicio y los contratos locales.',
+        'services.checkingServices': 'Comprobando servicios...',
+        'services.pendingCheck': 'Última comprobación: pendiente',
+        'action.refresh': 'Actualizar',
+        'action.details': 'Ver detalles',
         'downloads.kicker': 'Actividad',
         'downloads.title': 'Centro de descargas',
         'downloads.copy': 'Mira progreso, velocidad y archivos procesados durante instalaciones.',
@@ -297,6 +317,7 @@ const translations = {
         'settings.ramCopy': 'Memoria maxima que Minecraft puede utilizar.',
         'settings.ramRecommended': 'Recomendado: 6-8 GB',
         'settings.updateCopy': 'Busca nuevas versiones del launcher y cambios del catalogo.',
+        'settings.currentInstall': 'Instalación actual',
         'settings.supportTitle': 'Ayuda y comunidad',
         'settings.supportCopy': 'Reporta errores o entra a la comunidad oficial.',
         'skin.walk': 'Caminar',
@@ -384,12 +405,31 @@ const translations = {
         'settings.importFromInstance': 'Importar desde instancia',
         'settings.importFromPack': 'Importar desde .zip/.mrpack',
         'settings.minecraftDefaultsKicker': 'Minecraft',
-        'settings.minecraftDefaultsTitle': 'Minecraft In-Game Default Settings',
-        'settings.minecraftDefaultsCopy': 'Opciones base que el launcher aplicara a las instancias instaladas.',
+        'settings.minecraftDefaultsTitle': 'Ajustes predeterminados dentro de Minecraft',
+        'settings.minecraftDefaultsCopy': 'Opciones base que el launcher aplicará a las instancias instaladas y antes de cada inicio.',
         'settings.enabled': 'Activo',
-        'settings.videoSettings': 'Video Settings',
-        'settings.controlSettings': 'Control Settings',
-        'settings.soundSettings': 'Sound Settings',
+        'settings.videoSettings': 'Vídeo',
+        'settings.controlSettings': 'Controles',
+        'settings.soundSettings': 'Sonido',
+        'settings.fullscreen': 'Pantalla completa',
+        'settings.viewBobbing': 'Balanceo de cámara',
+        'settings.guiScale': 'Escala de interfaz',
+        'settings.gamma': 'Brillo',
+        'settings.renderDistance': 'Distancia de renderizado',
+        'settings.fov': 'Campo de visión',
+        'settings.autoJump': 'Salto automático',
+        'settings.invertMouse': 'Invertir ratón',
+        'settings.mouseSensitivity': 'Sensibilidad del ratón',
+        'settings.soundMaster': 'Volumen general',
+        'settings.soundMusic': 'Música',
+        'settings.soundRecord': 'Tocadiscos y bloques musicales',
+        'settings.soundWeather': 'Clima',
+        'settings.soundBlock': 'Bloques',
+        'settings.soundHostile': 'Criaturas hostiles',
+        'settings.soundFriendly': 'Criaturas amistosas',
+        'settings.soundPlayer': 'Jugadores',
+        'settings.soundAmbient': 'Ambiente',
+        'settings.soundVoice': 'Voz',
         'settings.saveMinecraftDefaults': 'Guardar ajustes',
         'settings.resetMinecraftDefaults': 'Restablecer'
     },
@@ -439,6 +479,24 @@ const translations = {
         'diagnostic.title': 'Computer check',
         'diagnostic.copy': 'Checks Java, memory, installation, connection, account and access for the selected instance.',
         'diagnostic.copyReport': 'Copy for support',
+        'diagnostic.reportCopy': 'Safe report with diagnostics and PC specifications.',
+        'diagnostic.correct': 'correct',
+        'diagnostic.review': 'to review',
+        'diagnostic.collecting': 'Collecting specifications...',
+        'diagnostic.ok': 'Correct',
+        'diagnostic.warn': 'Worth reviewing',
+        'diagnostic.help': 'If something appears in yellow, include it with the console when asking for help. The button copies a technical summary without passwords or tokens.',
+        'diagnostic.checking': 'Checking this PC...',
+        'services.kicker': 'Services',
+        'services.title': 'Services and backend',
+        'services.copy': 'Real availability and security configuration.',
+        'services.checking': 'Checking',
+        'services.checkingAppwrite': 'Checking Appwrite...',
+        'services.validating': 'Validating the service and local contracts.',
+        'services.checkingServices': 'Checking services...',
+        'services.pendingCheck': 'Last check: pending',
+        'action.refresh': 'Refresh',
+        'action.details': 'View details',
         'downloads.kicker': 'Activity',
         'downloads.title': 'Download center',
         'downloads.copy': 'Track progress, speed, and processed files during installations.',
@@ -480,6 +538,7 @@ const translations = {
         'settings.ramCopy': 'Maximum memory Minecraft can use.',
         'settings.ramRecommended': 'Recommended: 6-8 GB',
         'settings.updateCopy': 'Check launcher releases and catalog changes.',
+        'settings.currentInstall': 'Current installation',
         'settings.supportTitle': 'Help and community',
         'settings.supportCopy': 'Report issues or join the official community.',
         'skin.walk': 'Walk',
@@ -573,6 +632,25 @@ const translations = {
         'settings.videoSettings': 'Video Settings',
         'settings.controlSettings': 'Control Settings',
         'settings.soundSettings': 'Sound Settings',
+        'settings.fullscreen': 'Full Screen',
+        'settings.viewBobbing': 'View Bobbing',
+        'settings.guiScale': 'GUI Scale',
+        'settings.gamma': 'Brightness',
+        'settings.renderDistance': 'Render Distance',
+        'settings.fov': 'Field of View',
+        'settings.autoJump': 'Auto-Jump',
+        'settings.invertMouse': 'Invert Mouse',
+        'settings.mouseSensitivity': 'Mouse Sensitivity',
+        'settings.soundMaster': 'Master Volume',
+        'settings.soundMusic': 'Music',
+        'settings.soundRecord': 'Jukebox/Note Blocks',
+        'settings.soundWeather': 'Weather',
+        'settings.soundBlock': 'Blocks',
+        'settings.soundHostile': 'Hostile Creatures',
+        'settings.soundFriendly': 'Friendly Creatures',
+        'settings.soundPlayer': 'Players',
+        'settings.soundAmbient': 'Ambient/Environment',
+        'settings.soundVoice': 'Voice/Speech',
         'settings.saveMinecraftDefaults': 'Save settings',
         'settings.resetMinecraftDefaults': 'Reset'
     }
@@ -674,7 +752,10 @@ function renderSystemInfo(data = lastSystemInfo) {
     if (ramSlider) ramSlider.max = String(maxRam)
     if (ramMaxLabel) ramMaxLabel.innerText = `${maxRam} GB`
     if (ramSystemNote) ramSystemNote.innerText = currentLanguage === 'en' ? `${data.totalMemoryGB || maxRam} GB detected on this PC.` : `${data.totalMemoryGB || maxRam} GB detectados en este equipo.`
-    if (ramSlider && Number(ramSlider.value) > maxRam) window.updateRamValue(maxRam)
+    const selectedRam = Math.max(2, Math.min(maxRam, Number(data.selectedRamGB) || Number(ramSlider?.value) || 4))
+    if (ramSlider) ramSlider.value = String(selectedRam)
+    if (ramValue) ramValue.innerText = String(selectedRam)
+    localStorage.setItem('obsidian.ram', String(selectedRam))
 }
 
 function renderDiscordState(user = lastDiscordUser) {
@@ -720,6 +801,8 @@ function applyLanguage(language = currentLanguage) {
     if (appearanceModal?.classList.contains('open')) renderAppearanceManager(lastMinecraftProfile)
     renderSystemInfo(lastSystemInfo)
     renderDiscordState(lastDiscordUser)
+    if (lastDiagnosticData) renderDiagnosticReport(lastDiagnosticData)
+    if (lastBackendReadiness) renderBackendReadiness(lastBackendReadiness)
 }
 
 const languageNames = { es: 'Espanol', en: 'English' }
@@ -832,15 +915,19 @@ function renderDynamicNews(items = []) {
 function renderLauncherUpdate(update) {
     if (!launcherUpdateModal || !update) return
     activeLauncherUpdate = update
-    const currentVersion = update.current_version || '0.0.0'
-    const latestVersion = update.latest_version || '0.0.0'
-    launcherUpdateTitle.innerText = `Nueva version v${latestVersion}`
+    const currentVersion = update.current_display_version || update.current_version || '0.0.0'
+    const latestVersion = update.latest_display_version || update.latest_version || '0.0.0'
+    launcherUpdateTitle.innerText = currentLanguage === 'en' ? `New version v${latestVersion}` : `Nueva versión v${latestVersion}`
     launcherUpdateBody.innerText = update.required
-        ? `Tu launcher actual es v${currentVersion}. Esta actualizacion es obligatoria para seguir usando Obsidian Studios Launcher.`
-        : `Tu launcher actual es v${currentVersion}. Puedes descargar la nueva version cuando quieras.`
+        ? (currentLanguage === 'en' ? `Your current launcher is v${currentVersion}. This update is required to continue using Obsidian Studios Launcher.` : `Tu launcher actual es v${currentVersion}. Esta actualización es obligatoria para seguir usando Obsidian Studios Launcher.`)
+        : (currentLanguage === 'en' ? `Your current launcher is v${currentVersion}. You can download the new version whenever you want.` : `Tu launcher actual es v${currentVersion}. Puedes descargar la nueva versión cuando quieras.`)
     const changes = Array.isArray(update.changelog) ? update.changelog : []
     launcherUpdateChangelog.innerHTML = changes.length
-        ? changes.map((item) => `<li>${escapeHtml(item)}</li>`).join('')
+        ? changes.map((item) => {
+            const parser = document.createElement('div')
+            parser.innerHTML = String(item || '')
+            return `<li>${escapeHtml(parser.textContent || '')}</li>`
+        }).join('')
         : `<li>${escapeHtml(t('instance.noChanges', 'No hay cambios publicados para esta version.'))}</li>`
     resetLauncherUpdateProgress()
     launcherUpdateModal.classList.add('open')
@@ -849,10 +936,10 @@ function renderLauncherUpdate(update) {
 
 function resetLauncherUpdateProgress() {
     if (launcherUpdateProgress) launcherUpdateProgress.hidden = true
-    if (launcherUpdateProgressLabel) launcherUpdateProgressLabel.innerText = 'Preparando descarga...'
+    if (launcherUpdateProgressLabel) launcherUpdateProgressLabel.innerText = currentLanguage === 'en' ? 'Preparing download...' : 'Preparando descarga...'
     if (launcherUpdateProgressPercent) launcherUpdateProgressPercent.innerText = '0%'
     if (launcherUpdateProgressBar) launcherUpdateProgressBar.style.width = '0%'
-    if (launcherUpdateDownloadBtn) { launcherUpdateDownloadBtn.disabled = false; launcherUpdateDownloadBtn.innerText = 'Descargar e instalar' }
+    if (launcherUpdateDownloadBtn) { launcherUpdateDownloadBtn.disabled = false; launcherUpdateDownloadBtn.innerText = currentLanguage === 'en' ? 'Download and install' : 'Descargar e instalar' }
     if (launcherUpdateLaterBtn) launcherUpdateLaterBtn.disabled = false
 }
 
@@ -2429,39 +2516,78 @@ function formatDownloadBytes(bytes = 0) {
     return Math.round(value) + ' B'
 }
 
+function localizeStatusText(value) {
+    const text = String(value || '')
+    if (currentLanguage !== 'en') return text
+    const exact = {
+        'Java': 'Java',
+        'Versión de Minecraft': 'Minecraft version',
+        'Cargador de mods': 'Mod loader',
+        'Memoria asignada': 'Allocated memory',
+        'Instalación': 'Installation',
+        'Catálogo': 'Catalog',
+        'Cuenta Microsoft': 'Microsoft account',
+        'Acceso privado': 'Private access',
+        'Conectado': 'Connected',
+        'Listo': 'Ready',
+        'Lista': 'Ready',
+        'Todavía no instalada': 'Not installed yet',
+        'Modo offline': 'Offline mode',
+        'Pendiente de comprobar': 'Pending check',
+        'Falta configurar': 'Not configured',
+        'No se pudo sincronizar': 'Could not sync',
+        'Conexión Appwrite': 'Appwrite connection',
+        'Esquema local': 'Local schema',
+        'Obsidian API': 'Obsidian API',
+        'Tareas automáticas': 'Automated jobs',
+        'Privilegios': 'Privileges',
+        'Archivos': 'Files',
+        'Servicios conectados': 'Services connected'
+    }
+    if (exact[text]) return exact[text]
+    return text
+        .replace(/^Selecciona una instancia$/, 'Select an instance')
+        .replace(/^Necesita Java /, 'Requires Java ')
+        .replace(/ GB \(correcto\)$/, ' GB (correct)')
+        .replace(/ GB; usa al menos 4 GB$/, ' GB; use at least 4 GB')
+        .replace(/^Última comprobación:/, 'Last check:')
+}
+
 function renderDiagnosticReport(data = {}) {
+    lastDiagnosticData = data
     lastDiagnosticReport = data.report || ''
     if (!diagnosticGrid) return
     const rows = Array.isArray(data.rows) ? data.rows : []
     if (diagnosticSummary) {
         const ok = rows.filter((row) => row.state === 'ok').length
         const attention = rows.length - ok
-        diagnosticSummary.innerHTML = '<span><b>' + ok + '</b> correctas</span><span data-state="' + (attention ? 'warn' : 'ok') + '"><b>' + attention + '</b> por revisar</span><small>' + (data.hardware ? 'Equipo y servicios listos para copiar' : 'Recopilando especificaciones...') + '</small>'
+        diagnosticSummary.innerHTML = '<span><b>' + ok + '</b> ' + escapeHtml(t('diagnostic.correct', 'correctas')) + '</span><span data-state="' + (attention ? 'warn' : 'ok') + '"><b>' + attention + '</b> ' + escapeHtml(t('diagnostic.review', 'por revisar')) + '</span><small>' + escapeHtml(data.hardware ? (currentLanguage === 'en' ? 'PC and services ready to copy' : 'Equipo y servicios listos para copiar') : t('diagnostic.collecting', 'Recopilando especificaciones...')) + '</small>'
     }
     diagnosticGrid.innerHTML = rows.length
         ? rows.map((row) => {
             const state = row.state === 'ok' ? 'ok' : row.state === 'error' ? 'error' : 'warn'
             const icon = state === 'ok' ? '✓' : state === 'error' ? '×' : '!'
-            return '<div class="diagnostic-row" data-state="' + state + '"><i class="diagnostic-state-icon" aria-hidden="true">' + icon + '</i><strong>' + escapeHtml(row.key) + '</strong><span>' + escapeHtml(row.value) + '</span></div>'
+            return '<div class="diagnostic-row" data-state="' + state + '"><i class="diagnostic-state-icon" aria-hidden="true">' + icon + '</i><strong>' + escapeHtml(localizeStatusText(row.key)) + '</strong><span>' + escapeHtml(localizeStatusText(row.value)) + '</span></div>'
         }).join('')
-        : '<div class="diagnostic-empty">No hay diagnostico disponible.</div>'
+        : '<div class="diagnostic-empty">' + escapeHtml(currentLanguage === 'en' ? 'No diagnostic information is available.' : 'No hay diagnóstico disponible.') + '</div>'
 }
 
 function renderBackendReadiness(data = {}) {
+    lastBackendReadiness = data
     const state = ['online', 'offline', 'error'].includes(data.state) ? data.state : 'error'
-    const badgeLabels = { online: 'Conectado', offline: 'Sin conexión', error: 'Revisar' }
+    const badgeLabels = currentLanguage === 'en' ? { online: 'Connected', offline: 'Offline', error: 'Review' } : { online: 'Conectado', offline: 'Sin conexión', error: 'Revisar' }
     if (backendReadinessBadge) {
         backendReadinessBadge.dataset.state = state
         const label = backendReadinessBadge.querySelector('b')
         if (label) label.innerText = badgeLabels[state]
     }
-    if (backendReadinessTitle) backendReadinessTitle.innerText = data.title || 'Estado no disponible'
-    if (backendReadinessCopy) backendReadinessCopy.innerText = data.description || 'No se realizó ninguna conexión remota.'
+    if (backendReadinessTitle) backendReadinessTitle.innerText = localizeStatusText(data.title || (currentLanguage === 'en' ? 'Status unavailable' : 'Estado no disponible'))
+    if (backendReadinessCopy) backendReadinessCopy.innerText = localizeStatusText(data.description || (currentLanguage === 'en' ? 'No remote connection was made.' : 'No se realizó ninguna conexión remota.'))
     if (backendReadinessUpdated) {
         const date = new Date(data.checked_at || '')
         backendReadinessUpdated.innerText = Number.isNaN(date.getTime())
-            ? 'Última comprobación: no disponible'
-            : 'Última comprobación: ' + date.toLocaleString(currentLanguage === 'en' ? 'en-US' : 'es-MX')
+            ? (currentLanguage === 'en' ? 'Last check: unavailable' : 'Última comprobación: no disponible')
+            : (currentLanguage === 'en' ? 'Last check: ' : 'Última comprobación: ') + date.toLocaleString(currentLanguage === 'en' ? 'en-US' : 'es-MX')
     }
     if (!backendReadinessGrid) return
     const rows = Array.isArray(data.rows) ? data.rows : []
@@ -2469,9 +2595,9 @@ function renderBackendReadiness(data = {}) {
         ? rows.map((row) => {
             const rowState = row.state === 'ok' ? 'ok' : row.state === 'error' ? 'error' : 'warn'
             const icon = rowState === 'ok' ? '✓' : rowState === 'error' ? '×' : '!'
-            return '<div class="backend-readiness-row" data-state="' + rowState + '"><i aria-hidden="true">' + icon + '</i><span><strong>' + escapeHtml(row.key) + '</strong><small>' + escapeHtml(row.value) + '</small></span></div>'
+            return '<div class="backend-readiness-row" data-state="' + rowState + '"><i aria-hidden="true">' + icon + '</i><span><strong>' + escapeHtml(localizeStatusText(row.key)) + '</strong><small>' + escapeHtml(localizeStatusText(row.value)) + '</small></span></div>'
         }).join('')
-        : '<div class="diagnostic-empty">No hay datos de preparación disponibles.</div>'
+        : '<div class="diagnostic-empty">' + escapeHtml(currentLanguage === 'en' ? 'No readiness data is available.' : 'No hay datos de preparación disponibles.') + '</div>'
 }
 
 window.refreshBackendReadiness = function() {
@@ -3418,7 +3544,14 @@ window.limpiarCache = function() {
 window.loginMinecraftPremium = function() { ipcRenderer.send('login-minecraft-premium') }
 window.openMinecraftSkinPage = function() { ipcRenderer.send('open-minecraft-skin-page') }
 window.logoutMinecraft = function() { ipcRenderer.send('logout-minecraft') }
-window.updateRamValue = function(val) { ramValue.innerText = val; localStorage.setItem('obsidian.ram', val); ipcRenderer.send('set-ram', `${val}G`) }
+let ramSaveTimer = null
+window.updateRamValue = function(val) {
+    const ramGB = Math.max(2, Math.round(Number(val) || 4))
+    if (ramValue) ramValue.innerText = String(ramGB)
+    localStorage.setItem('obsidian.ram', String(ramGB))
+    clearTimeout(ramSaveTimer)
+    ramSaveTimer = setTimeout(() => ipcRenderer.send('set-ram', `${ramGB}G`), 120)
+}
 window.previewSkin = function() { renderSkinPreview((skinUrlInput?.value || '').trim(), detectedCapeUrl, skinAnimationSelect?.value || 'walk') }
 window.saveMinecraftProfile = function() { ipcRenderer.send('save-minecraft-profile', { username: minecraftUsername.value, skinAnimation: skinAnimationSelect?.value || 'walk' }) }
 
@@ -3451,25 +3584,26 @@ ipcRenderer.on('social-action-result', (event, data = {}) => {
     }
 })
 ipcRenderer.on('minecraft-defaults-saved', (event, data = {}) => {
-    if (!data.ok) return showToast(data.message || 'No se pudieron aplicar los ajustes de Minecraft.', 'error')
+    if (!data.ok) return showToast(data.message || (currentLanguage === 'en' ? 'Minecraft settings could not be applied.' : 'No se pudieron aplicar los ajustes de Minecraft.'), 'error')
     minecraftDefaults = { ...DEFAULT_MINECRAFT_DEFAULTS, ...(data.settings || {}) }
     localStorage.setItem('obsidian.minecraftDefaults', JSON.stringify(minecraftDefaults))
     renderMinecraftDefaultSettings(minecraftDefaults)
     const count = Number(data.appliedInstances || 0)
-    showToast(count
-        ? `Ajustes guardados y aplicados a ${count} instancia${count === 1 ? '' : 's'}.`
-        : 'Ajustes guardados; se aplicarán al iniciar cada modpack.', 'success')
+    showToast(currentLanguage === 'en'
+        ? (count ? `Settings saved and applied to ${count} instance${count === 1 ? '' : 's'}.` : 'Settings saved; they will be applied before every modpack launch.')
+        : (count ? `Ajustes guardados y aplicados a ${count} instancia${count === 1 ? '' : 's'}.` : 'Ajustes guardados; se aplicarán antes de iniciar cada modpack.'), 'success')
 })
 ipcRenderer.on('ram-updated', (event, data = {}) => {
     const ramGB = Math.max(2, Number(data.ramGB) || 4)
     if (ramSlider) ramSlider.value = String(ramGB)
     if (ramValue) ramValue.innerText = String(ramGB)
     localStorage.setItem('obsidian.ram', String(ramGB))
+    if (data.persisted === false) showToast(data.error || (currentLanguage === 'en' ? 'RAM allocation could not be saved.' : 'No se pudo guardar la memoria asignada.'), 'error')
 })
 ipcRenderer.on('download-center-update', (event, data = {}) => { renderDownloadCenter(data) })
 
 ipcRenderer.on('launcher-update-download-started', () => {
-    if (launcherUpdateDownloadBtn) { launcherUpdateDownloadBtn.disabled = true; launcherUpdateDownloadBtn.innerText = 'Descargando...' }
+    if (launcherUpdateDownloadBtn) { launcherUpdateDownloadBtn.disabled = true; launcherUpdateDownloadBtn.innerText = currentLanguage === 'en' ? 'Downloading...' : 'Descargando...' }
     if (launcherUpdateLaterBtn) launcherUpdateLaterBtn.disabled = true
     setLauncherUpdateProgress(0, currentLanguage === 'en' ? 'Downloading update...' : 'Descargando actualizacion...')
 })
@@ -3831,7 +3965,7 @@ applyLanguage(currentLanguage)
 initIntro()
 const savedRam = localStorage.getItem('obsidian.ram') || '4'
 ramSlider.value = savedRam
-updateRamValue(savedRam)
+ramValue.innerText = savedRam
 ipcRenderer.send('get-minecraft-profile')
 ipcRenderer.send('get-playtime')
 ipcRenderer.send('get-launcher-version')

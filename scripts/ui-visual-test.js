@@ -64,6 +64,7 @@ app.whenReady().then(async () => {
     win.webContents.send('all-servers-info', projects)
     win.webContents.send('content-news', news)
     win.webContents.send('launcher-version', { version: '1.1.01', technical_version: '1.1.1' })
+    win.webContents.send('system-info', { totalMemoryGB: 48, maxRamGB: 16, selectedRamGB: 9, cpu: 'AMD Ryzen', gpu: 'NVIDIA GeForce RTX 3060 Ti' })
     win.webContents.send('minecraft-profile', { mode: 'premium', username: 'Martin' })
     win.webContents.send('diagnostic-report', {
         rows: [
@@ -390,6 +391,42 @@ app.whenReady().then(async () => {
     if (diagnosticLayout.rows !== 8 || diagnosticLayout.icons !== 8 || !diagnosticLayout.consoleButton || diagnosticLayout.backendRows !== 6 || diagnosticLayout.backendState !== 'online' || !diagnosticLayout.backendTitle.includes('conectados') || !diagnosticLayout.initiallyCompact || !diagnosticLayout.diagnosticExpanded || !diagnosticLayout.backendExpanded) {
         throw new Error(`Fallo visual del diagnóstico: ${JSON.stringify(diagnosticLayout)}`)
     }
+    const settingsTranslation = await win.webContents.executeJavaScript(`(() => {
+        window.setLanguage('es');
+        const spanish = {
+            title: document.querySelector('[data-i18n="settings.minecraftDefaultsTitle"]')?.textContent,
+            fullscreen: document.querySelector('[data-i18n="settings.fullscreen"]')?.textContent,
+            music: document.querySelector('[data-i18n="settings.soundMusic"]')?.textContent,
+            ram: document.getElementById('ram-value')?.textContent
+        };
+        window.setLanguage('en');
+        const english = {
+            title: document.querySelector('[data-i18n="settings.minecraftDefaultsTitle"]')?.textContent,
+            fullscreen: document.querySelector('[data-i18n="settings.fullscreen"]')?.textContent,
+            music: document.querySelector('[data-i18n="settings.soundMusic"]')?.textContent,
+            services: document.querySelector('[data-i18n="services.title"]')?.textContent
+        };
+        window.setLanguage('es');
+        return { spanish, english };
+    })()`)
+    if (settingsTranslation.spanish.title !== 'Ajustes predeterminados dentro de Minecraft' || settingsTranslation.spanish.fullscreen !== 'Pantalla completa' || settingsTranslation.spanish.music !== 'Música' || settingsTranslation.spanish.ram !== '9' || settingsTranslation.english.title !== 'Minecraft In-Game Default Settings' || settingsTranslation.english.fullscreen !== 'Full Screen' || settingsTranslation.english.music !== 'Music' || settingsTranslation.english.services !== 'Services and backend') {
+        throw new Error(`Fallo de idioma o RAM en Ajustes: ${JSON.stringify(settingsTranslation)}`)
+    }
+    win.webContents.send('launcher-update-available', {
+        current_version: '1.1.1', current_display_version: '1.1.01', latest_version: '1.1.2', latest_display_version: '1.1.02',
+        changelog: ['<p>Actualización limpia &amp; verificada.</p>']
+    })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const updateModal = await win.webContents.executeJavaScript(`(() => ({
+        title: document.getElementById('launcher-update-title')?.textContent,
+        body: document.getElementById('launcher-update-body')?.textContent,
+        changes: document.getElementById('launcher-update-changelog')?.textContent,
+        htmlTagVisible: document.getElementById('launcher-update-changelog')?.textContent.includes('<p>') === true
+    }))()`)
+    if (updateModal.title !== 'Nueva versión v1.1.02' || !updateModal.body.includes('v1.1.01') || updateModal.htmlTagVisible || !updateModal.changes.includes('Actualización limpia & verificada.')) {
+        throw new Error(`Fallo del modal de actualización: ${JSON.stringify(updateModal)}`)
+    }
+    await win.webContents.executeJavaScript(`window.closeLauncherUpdate()`)
     await win.webContents.executeJavaScript(`window.copyDiagnosticReport()`)
     await new Promise((resolve) => setTimeout(resolve, 100))
     const clipboardValue = clipboard.readText()
@@ -406,7 +443,7 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 250))
     const settingsImage = await win.webContents.capturePage()
     fs.writeFileSync(settingsScreenshotPath, settingsImage.toPNG())
-    const report = { ...layout, catalogRefresh, privateAccessLayout, orphanLayout, adminRemovedLayout, actionButtons: { ...actionButtons, installingLabel, stopState, playState }, filterLayout, compactLayout, interactions, socialLayout, diagnosticLayout, clipboardTest: { copied: clipboardTest.copied, markdown: clipboardTest.markdown, emoji: clipboardTest.emoji, compact: clipboardTest.compact }, screenshot: screenshotPath, filtersScreenshot: filtersScreenshotPath, compactScreenshot: compactScreenshotPath, socialScreenshot: socialScreenshotPath, settingsScreenshot: settingsScreenshotPath }
+    const report = { ...layout, catalogRefresh, privateAccessLayout, orphanLayout, adminRemovedLayout, actionButtons: { ...actionButtons, installingLabel, stopState, playState }, filterLayout, compactLayout, interactions, socialLayout, diagnosticLayout, settingsTranslation, updateModal, clipboardTest: { copied: clipboardTest.copied, markdown: clipboardTest.markdown, emoji: clipboardTest.emoji, compact: clipboardTest.compact }, screenshot: screenshotPath, filtersScreenshot: filtersScreenshotPath, compactScreenshot: compactScreenshotPath, socialScreenshot: socialScreenshotPath, settingsScreenshot: settingsScreenshotPath }
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2))
     console.log(JSON.stringify(report, null, 2))
     win.destroy()

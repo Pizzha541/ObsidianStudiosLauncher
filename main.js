@@ -21,6 +21,8 @@ const { normalizeAdminAction, createUnavailableAdminState } = require('./src/mai
 const { detectWindowsGpu, normalizeGlRenderer } = require('./src/main/hardware-info')
 const { MAX_ENTRY_BYTES, analyzeAdminArchive, analyzeAdminFiles, buildAdminManifest, diffAdminFiles, safeDownloadUrl } = require('./src/main/modpack-admin')
 const { applyKnownModSoundSettings, applyMinecraftOptionsFile, normalizeMinecraftSettings } = require('./src/main/minecraft-options')
+const { getSafeRamGB, readLauncherPreferences, saveLauncherPreferences } = require('./src/main/launcher-preferences')
+const { formatDisplayVersion, releaseNotesToChangelog } = require('./src/main/launcher-update')
 
 let win
 let minecraftProcess = null
@@ -61,7 +63,7 @@ let backendAuthPromise = null
 
 const DISCORD_CLIENT_ID = '1503987372289949836'
 const DISCORD_GUILD_ID = '1515139525624725616'
-const DISPLAY_VERSION = '1.1.01'
+const DISPLAY_VERSION = '1.1.02'
 const CONTENT_URL = 'https://raw.githubusercontent.com/Pizzha541/ObsidianStudiosLauncher/main/content/launcher-content.json'
 const LEGACY_CONFIG_URL = 'https://gist.githubusercontent.com/Pizzha541/aec40d00b8ee727c8dfc6f8c1a778514/raw/gistfile1.txt'
 const LAUNCHER_UPDATE_URL = 'https://gist.githubusercontent.com/Pizzha541/32889023a7d8f63c93130e44197ffe6d/raw'
@@ -76,6 +78,7 @@ const DATA_DIR = path.join(app.getPath('userData'), 'data')
 const SESSION_FILE = path.join(DATA_DIR, 'session.json')
 const MINECRAFT_PROFILE_FILE = path.join(DATA_DIR, 'minecraft-profile.json')
 const MINECRAFT_DEFAULTS_FILE = path.join(DATA_DIR, 'minecraft-defaults.json')
+const LAUNCHER_PREFERENCES_FILE = path.join(DATA_DIR, 'launcher-preferences.json')
 const LOCAL_CONFIG_FILE = path.join(__dirname, 'data', 'proyectos.json')
 const LOCAL_CONTENT_FILE = path.join(__dirname, 'content', 'launcher-content.json')
 const BACKEND_CONFIG_FILE = path.join(__dirname, 'data', 'backend.json')
@@ -112,6 +115,8 @@ const DOWNLOAD_CACHE_DIR = path.join(DATA_DIR, 'download-cache')
 const LOG_FILE = path.join(DATA_DIR, 'launcher.log')
 const MAX_LOG_BYTES = 2 * 1024 * 1024
 const MODRINTH_API_URL = 'https://api.modrinth.com/v2'
+
+selectedRAM = `${readLauncherPreferences(LAUNCHER_PREFERENCES_FILE, os.totalmem()).ramGB}G`
 
 function isSafeExternalUrl(value) {
     try {
@@ -464,25 +469,16 @@ function normalizeLauncherUpdate(data, { silent = false } = {}) {
 
     return {
         latest_version: String(latestVersion).replace(/^v/i, '').trim(),
+        latest_display_version: formatDisplayVersion(latestVersion),
         current_version: app.getVersion(),
         current_display_version: DISPLAY_VERSION,
         download_url: normalizedUrl,
         provider: String(source.provider || 'legacy-manifest'),
         required: source.required === true || source.force === true || source.mandatory === true,
-        changelog: Array.isArray(source.changelog)
-            ? source.changelog.map(String).filter(Boolean)
-            : String(source.changelog || '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+        changelog: releaseNotesToChangelog(source.changelog),
         sha256: String(source.sha256 || source.hash || source.checksum || '').trim(),
         installer_args: ['/S']
     }
-}
-
-function releaseNotesToChangelog(value) {
-    return String(value || '')
-        .split(/\r?\n/)
-        .map((line) => line.replace(/^\s*(?:[-*+]\s+|#{1,6}\s*)/, '').trim())
-        .filter((line) => line && !/^https?:\/\//i.test(line))
-        .slice(0, 16)
 }
 
 function normalizeGitHubRelease(release) {
@@ -496,6 +492,7 @@ function normalizeGitHubRelease(release) {
 
     return {
         latest_version: String(release.tag_name || release.name || '').replace(/^v/i, '').trim(),
+        latest_display_version: formatDisplayVersion(release.tag_name || release.name),
         current_version: app.getVersion(),
         current_display_version: DISPLAY_VERSION,
         download_url: String(asset.browser_download_url),
@@ -531,11 +528,10 @@ async function fetchLegacyLauncherUpdate() {
 }
 
 function autoUpdaterPayload(info = {}) {
-    const releaseNotes = Array.isArray(info.releaseNotes)
-        ? info.releaseNotes.map((item) => item?.note || item).filter(Boolean)
-        : releaseNotesToChangelog(info.releaseNotes)
+    const releaseNotes = releaseNotesToChangelog(info.releaseNotes)
     return {
         latest_version: String(info.version || '').replace(/^v/i, ''),
+        latest_display_version: formatDisplayVersion(info.version),
         current_version: app.getVersion(),
         current_display_version: DISPLAY_VERSION,
         download_url: 'electron-updater://download',
@@ -559,7 +555,7 @@ function configureAutoUpdater() {
     })
     autoUpdater.on('update-not-available', () => {
         if (launcherUpdateCheckManual) {
-            const current = { current_version: app.getVersion(), current_display_version: DISPLAY_VERSION, latest_version: app.getVersion(), provider: 'electron-updater' }
+            const current = { current_version: app.getVersion(), current_display_version: DISPLAY_VERSION, latest_version: app.getVersion(), latest_display_version: DISPLAY_VERSION, provider: 'electron-updater' }
             log(`El launcher ya esta actualizado: v${app.getVersion()}.`)
             sendToRenderer('launcher-update-current', current)
         }
@@ -4554,7 +4550,8 @@ ipcMain.on('get-system-info', async () => {
     const totalMemoryGB = Math.max(1, Math.round(os.totalmem() / 1073741824))
     const maxRamGB = Math.max(2, Math.min(16, totalMemoryGB - 2))
     const hardware = await collectSupportSystemInfo()
-    sendToRenderer('system-info', { totalMemoryGB, maxRamGB, ...hardware })
+    const selectedRamGB = getSafeRamGB(selectedRAM, os.totalmem())
+    sendToRenderer('system-info', { totalMemoryGB, maxRamGB, selectedRamGB, ...hardware })
 })
 
 ipcMain.on('logout-minecraft', () => {
@@ -4934,11 +4931,18 @@ ipcMain.on('kill-instance', () => {
 })
 
 ipcMain.on('set-ram', (e, ram) => {
-    const requested = Math.round(Number.parseFloat(String(ram || '').replace(/[^0-9.]/g, '')))
-    const systemLimit = Math.max(2, Math.min(32, Math.floor(os.totalmem() / 1024 ** 3) - 2))
-    const safeRam = Math.max(2, Math.min(Number.isFinite(requested) ? requested : 4, systemLimit))
-    selectedRAM = `${safeRam}G`
-    e.reply('ram-updated', { ramGB: safeRam, value: selectedRAM })
+    try {
+        const preferences = saveLauncherPreferences(LAUNCHER_PREFERENCES_FILE, { ramGB: ram }, os.totalmem())
+        selectedRAM = `${preferences.ramGB}G`
+        e.reply('ram-updated', { ramGB: preferences.ramGB, value: selectedRAM, persisted: true })
+        buildDiagnosticReport(currentProject)
+            .then((report) => sendToRenderer('diagnostic-report', report))
+            .catch((error) => log(`No se pudo actualizar el diagnóstico de RAM: ${error.message}`))
+        log(`Memoria máxima de Minecraft guardada: ${selectedRAM}.`)
+    } catch (error) {
+        e.reply('ram-updated', { ramGB: getSafeRamGB(selectedRAM, os.totalmem()), value: selectedRAM, persisted: false, error: error.message })
+        log(`No se pudo guardar la memoria de Minecraft: ${error.message}`)
+    }
 })
 
 ipcMain.on('open-game-folder', async () => {
@@ -5271,7 +5275,7 @@ async function resolveAdminExternalFile(file, position, total) {
                     const redirected = `https://${options.hostname}${options.path || '/'}`
                     if (!safeDownloadUrl(redirected)) throw new Error('La redirección salió de los hosts autorizados.')
                 },
-                headers: { 'User-Agent': 'Obsidian-Studios-Launcher/1.1.01' }
+                headers: { 'User-Agent': 'Obsidian-Studios-Launcher/1.1.02' }
             })
             const finalUrl = response.request?.res?.responseUrl || url
             if (!safeDownloadUrl(finalUrl)) throw new Error('La descarga terminó en un host no autorizado.')
