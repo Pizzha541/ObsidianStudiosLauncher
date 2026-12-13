@@ -21,7 +21,7 @@ ipcMain.handle('copy-text', (event, payload = {}) => {
     clipboard.writeText(text)
     return { ok: clipboard.readText() === text, characters: text.length }
 })
-ipcMain.handle('refresh-catalog-now', () => ({ ok: true, source: 'appwrite', projects: content.projects.length, news: content.news.length, refreshedAt: new Date().toISOString() }))
+ipcMain.handle('refresh-catalog-now', () => ({ ok: true, source: 'convex', projects: content.projects.length, news: content.news.length, refreshedAt: new Date().toISOString() }))
 
 app.whenReady().then(async () => {
     const previousClipboard = clipboard.readText()
@@ -84,15 +84,14 @@ app.whenReady().then(async () => {
         enabled: true,
         connection: 'verified',
         title: 'Servicios conectados',
-        description: 'Appwrite respondió correctamente y la configuración local coincide con los privilegios mínimos.',
+        description: 'Convex respondió correctamente y cumple el contrato del Launcher.',
         checked_at: new Date().toISOString(),
         rows: [
-            { key: 'Conexión Appwrite', value: 'API disponible y verificada', state: 'ok' },
-            { key: 'Esquema local', value: '20 tablas definidas', state: 'ok' },
-            { key: 'Obsidian API', value: 'Activa; HTTP autenticado', state: 'ok' },
-            { key: 'Tareas automáticas', value: 'Bloqueadas; sin triggers ni scopes', state: 'ok' },
-            { key: 'Privilegios', value: '5 scopes mínimos; sin claves en el cliente', state: 'ok' },
-            { key: 'Archivos', value: 'Bucket privado; límite documentado de 50 MB', state: 'ok' }
+            { key: 'Conexión Convex', value: 'HTTP Actions disponibles y verificadas', state: 'ok' },
+            { key: 'Entorno', value: 'Desarrollo', state: 'ok' },
+            { key: 'Catálogo y noticias', value: 'Consumidos desde HTTP Actions configuradas', state: 'ok' },
+            { key: 'Identidad', value: 'Sesión Obsidian derivada de Minecraft verificado', state: 'ok' },
+            { key: 'Acceso privado', value: 'Autorización validada únicamente en backend', state: 'ok' }
         ]
     })
     win.webContents.send('social-state', {
@@ -142,7 +141,7 @@ app.whenReady().then(async () => {
             loadingCleared: button?.classList.contains('is-loading') === false
         };
     })()`)
-    if (!catalogRefresh.ok || catalogRefresh.source !== 'appwrite' || !catalogRefresh.enabledAgain || !catalogRefresh.loadingCleared) {
+    if (!catalogRefresh.ok || catalogRefresh.source !== 'convex' || !catalogRefresh.enabledAgain || !catalogRefresh.loadingCleared) {
         throw new Error(`Fallo del refresco manual del catálogo: ${JSON.stringify(catalogRefresh)}`)
     }
     const privateProject = projects.find((project) => project.requires_code)
@@ -388,7 +387,7 @@ app.whenReady().then(async () => {
             backendExpanded: backendCard?.classList.contains('expanded') === true
         };
     })()`)
-    if (diagnosticLayout.rows !== 8 || diagnosticLayout.icons !== 8 || !diagnosticLayout.consoleButton || diagnosticLayout.backendRows !== 6 || diagnosticLayout.backendState !== 'online' || !diagnosticLayout.backendTitle.includes('conectados') || !diagnosticLayout.initiallyCompact || !diagnosticLayout.diagnosticExpanded || !diagnosticLayout.backendExpanded) {
+    if (diagnosticLayout.rows !== 8 || diagnosticLayout.icons !== 8 || !diagnosticLayout.consoleButton || diagnosticLayout.backendRows !== 5 || diagnosticLayout.backendState !== 'online' || !diagnosticLayout.backendTitle.includes('conectados') || !diagnosticLayout.initiallyCompact || !diagnosticLayout.diagnosticExpanded || !diagnosticLayout.backendExpanded) {
         throw new Error(`Fallo visual del diagnóstico: ${JSON.stringify(diagnosticLayout)}`)
     }
     const settingsTranslation = await win.webContents.executeJavaScript(`(() => {
@@ -413,7 +412,7 @@ app.whenReady().then(async () => {
         throw new Error(`Fallo de idioma o RAM en Ajustes: ${JSON.stringify(settingsTranslation)}`)
     }
     win.webContents.send('launcher-update-available', {
-        current_version: '1.1.1', current_display_version: '1.1.01', latest_version: '1.1.2', latest_display_version: '1.1.02',
+        current_version: '1.1.2', current_display_version: '1.1.02', latest_version: '1.1.3', latest_display_version: '1.1.03',
         changelog: ['<p>Actualización limpia &amp; verificada.</p>']
     })
     await new Promise((resolve) => setTimeout(resolve, 80))
@@ -423,7 +422,7 @@ app.whenReady().then(async () => {
         changes: document.getElementById('launcher-update-changelog')?.textContent,
         htmlTagVisible: document.getElementById('launcher-update-changelog')?.textContent.includes('<p>') === true
     }))()`)
-    if (updateModal.title !== 'Nueva versión v1.1.02' || !updateModal.body.includes('v1.1.01') || updateModal.htmlTagVisible || !updateModal.changes.includes('Actualización limpia & verificada.')) {
+    if (updateModal.title !== 'Nueva versión v1.1.03' || !updateModal.body.includes('v1.1.02') || updateModal.htmlTagVisible || !updateModal.changes.includes('Actualización limpia & verificada.')) {
         throw new Error(`Fallo del modal de actualización: ${JSON.stringify(updateModal)}`)
     }
     await win.webContents.executeJavaScript(`window.closeLauncherUpdate()`)

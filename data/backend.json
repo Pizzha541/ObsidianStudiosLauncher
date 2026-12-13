@@ -1,18 +1,24 @@
 {
-  "schema_version": 1,
-  "provider": "appwrite",
-  "enabled": true,
-  "endpoint": "https://nyc.cloud.appwrite.io/v1",
-  "project_id": "6b074314002ecd2b64ea",
-  "database_id": "6b074352001f3578e103",
-  "asset_bucket_id": "6b07439400357fd50910",
-  "catalog": {
-    "source": "appwrite",
-    "api_path": "/v1/catalog",
-    "news_path": "/v1/news"
-  },
-  "functions": {
-    "api": "obsidian-api",
-    "jobs": "obsidian-jobs"
+  "schema_version": 2,
+  "provider": "convex",
+  "environment": "production",
+  "enabled": false,
+  "deployment_url": "",
+  "http_actions_url": "",
+  "request_timeout_ms": 20000,
+  "routes": {
+    "health": "/health",
+    "catalog": "/v1/catalog",
+    "news": "/v1/news",
+    "minecraft_exchange": "/v1/auth/minecraft/exchange",
+    "session_refresh": "/v1/auth/session/refresh",
+    "session_logout": "/v1/auth/session/logout",
+    "discord_link": "/v1/auth/discord/link",
+    "discord_unlink": "/v1/auth/discord/unlink",
+    "access_check": "/v1/access/check",
+    "social_state": "/v1/social/state",
+    "social_users": "/v1/social/users",
+    "social_actions": "/v1/social/actions",
+    "admin_authorize": "/v1/admin/authorize"
   }
 }

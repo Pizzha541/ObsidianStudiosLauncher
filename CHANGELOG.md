@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.03 (internamente 1.1.3) - 2026-12-12
+
+- Actualizado Discord al nuevo Application ID `1381170351630848070`.
+- El OAuth del Launcher solicita únicamente identidad y descarta el token del usuario después de vincularlo.
+- Migrado el cliente del Launcher a Convex como único backend, sin fallback operativo a Appwrite.
+- Separadas las configuraciones Convex de desarrollo y producción; la aplicación instalada nunca utiliza el deployment de desarrollo.
+- Catálogo, noticias, sesiones, Social y autorización privada preparados para las HTTP Actions de Obsidian Control.
+- Retirado del paquete el código histórico de administración, Appwrite y sus Functions.
+- Conservadas las instalaciones locales y retiradas del catálogo, los manifiestos, las descargas GitHub y la configuración de Minecraft.
+
 ## 1.1.01 (internamente 1.1.1) - 2026-12-02
 
 - Eliminada por completo la guía de inicio; el Launcher vuelve a abrir directamente su interfaz principal.
