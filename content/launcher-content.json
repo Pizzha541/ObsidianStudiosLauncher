@@ -4,7 +4,7 @@
     "message": "",
     "title": "Obsidian Studios"
   },
-  "generated_at": "2026-12-14T23:06:46.575489500+00:00",
+  "generated_at": "2026-12-14T23:06:51.874950900+00:00",
   "news": [
     {
       "action": {
@@ -43,23 +43,6 @@
       "title": "La Tierra de Nadie llega a la v1.0.1",
       "type": "update",
       "version": "1.0.1"
-    },
-    {
-      "action": {
-        "label": "Ver instancia",
-        "type": "project",
-        "value": "proyecto_lore2"
-      },
-      "content": "Consulta la instancia y vincula Discord para comprobar el rol requerido. Las claves privadas ya no se publican dentro del catalogo.",
-      "id": "restricted-event",
-      "image": "https://files.catbox.moe/xp4jjv.png",
-      "priority": 60,
-      "project_id": "proyecto_lore2",
-      "publish_at": "2026-06-20T12:00:00.000Z",
-      "status": "published",
-      "summary": "Una experiencia de rol limitada para miembros autorizados.",
-      "title": "El Acceso Restringido",
-      "type": "event"
     }
   ],
   "projects": [
