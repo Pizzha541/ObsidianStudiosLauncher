@@ -4,7 +4,7 @@
     "message": "",
     "title": "Obsidian Studios"
   },
-  "generated_at": "2026-12-14T23:06:51.874950900+00:00",
+  "generated_at": "2026-12-14T23:06:54.177887100+00:00",
   "news": [
     {
       "action": {
@@ -25,24 +25,6 @@
       ],
       "title": "Obsidian Client v1.0.9",
       "type": "launcher"
-    },
-    {
-      "action": {
-        "label": "Ver instancia",
-        "type": "project",
-        "value": "ltdn"
-      },
-      "content": "Esta version incorpora optimizaciones de FPS, prepara el nuevo sistema de voz y corrige problemas de estabilidad.",
-      "id": "ltdn-update",
-      "image": "https://files.catbox.moe/a3txg0.png",
-      "priority": 80,
-      "project_id": "ltdn",
-      "publish_at": "2026-06-23T12:00:00.000Z",
-      "status": "published",
-      "summary": "Optimizacion, sistema de voz y correcciones de estabilidad.",
-      "title": "La Tierra de Nadie llega a la v1.0.1",
-      "type": "update",
-      "version": "1.0.1"
     }
   ],
   "projects": [
