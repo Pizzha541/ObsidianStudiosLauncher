@@ -4,7 +4,7 @@
     "message": "",
     "title": "Obsidian Studios"
   },
-  "generated_at": "2026-12-14T23:06:54.177887100+00:00",
+  "generated_at": "2026-12-14T23:07:11.706795700+00:00",
   "news": [
     {
       "action": {
@@ -25,6 +25,22 @@
       ],
       "title": "Obsidian Client v1.0.9",
       "type": "launcher"
+    },
+    {
+      "action": null,
+      "content": "# 📰 OBSIDIAN NEWS\n**EDICIÓN ESPECIAL | 5 DE DICIEMBRE DE 2026**\n\n# 🚨 Obsidian Studios anuncia una nueva etapa: el estudio prepara cambios importantes para su futuro\n\n**El estudio independiente estaría preparando importantes modificaciones en su estructura y nuevos proyectos que podrían cambiar el rumbo de la compañía.**\n\n---\n\n## 🎮 Un estudio con grandes ambiciones\n\nObsidian Studios vuelve a estar en el centro de atención tras una temporada de desarrollo, experimentación y planificación de nuevos proyectos.\n\nEl estudio, conocido por sus experiencias dentro de Minecraft y sus producciones narrativas, estaría trabajando en una nueva estrategia para mejorar la calidad de sus próximos lanzamientos.\n\nEntre sus proyectos más destacados se encuentran:\n\n- **Un Día Más: La Noche Eterna:** una experiencia de supervivencia zombi.\n- **Los Últimos Pasajeros:** una producción narrativa.\n- **Obsidian Universe:** un universo que conecta diferentes historias y acontecimientos.\n- **La Tierra de Nadie:** un proyecto de supervivencia modificado.\n\n## 🏢 Cambios internos en camino\n\nSegún información no confirmada, Obsidian Studios estaría considerando reorganizar sus proyectos y establecer una estructura de desarrollo más eficiente.\n\nEsta reorganización buscaría reducir los retrasos, mejorar la planificación y permitir que las producciones lleguen a versiones finales con mayor facilidad.\n\n## 👀 ¿Qué podemos esperar?\n\nAunque todavía no existen fechas oficiales, los próximos meses podrían traer novedades sobre la identidad del estudio, sus proyectos actuales y posibles producciones completamente nuevas.\n\nPor ahora, Obsidian Studios mantiene silencio.\n\n---\n\n### 📢 COMUNICADO\n\nEl estudio no ha confirmado oficialmente ninguno de los cambios mencionados en esta publicación. Se espera que futuras comunicaciones aclaren el estado de sus proyectos.\n\n---\n\n**OBSΙDIAN NEWS**  \n*Las historias también tienen sus secretos.*\n\n*Esta publicación es ficticia y forma parte de una prueba.*",
+      "featured": false,
+      "id": "pruebas",
+      "image": "https://litter.catbox.moe/kp0cg959gjxblwu1.png",
+      "priority": 0,
+      "project_id": "",
+      "publish_at": "2026-12-14T23:07:11.416Z",
+      "status": "published",
+      "summary": "Ando probando cosas nada mas",
+      "tags": [],
+      "title": "Pruebas",
+      "type": "launcher",
+      "version": ""
     }
   ],
   "projects": [
