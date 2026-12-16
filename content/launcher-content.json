@@ -4,7 +4,7 @@
     "message": "",
     "title": "Obsidian Studios"
   },
-  "generated_at": "2026-12-16T23:23:57.019044100+00:00",
+  "generated_at": "2026-12-16T23:35:37.238165+00:00",
   "news": [
     {
       "action": null,
@@ -23,6 +23,32 @@
       "version": ""
     }
   ],
-  "projects": [],
+  "projects": [
+    {
+      "access": {
+        "guild_id": "",
+        "requires_code": false,
+        "role_id": "",
+        "type": "public"
+      },
+      "changelog": [],
+      "description": "",
+      "featured": false,
+      "file": {
+        "sha256": "04216a5eed36c3ee05a078bddeb5216dc72b26b45c9f6f9644c3bd70bc79f64d",
+        "size": 161537764,
+        "type": "mrpack",
+        "url": "https://github.com/Pizzha541/testmodpack/releases/download/untagged-838dbd9293b4fadcf811/hardcore.leif.y.sebastian.1.0.0.mrpack"
+      },
+      "id": "hardcore-leif-y-sebastian",
+      "image": "",
+      "loader": "fabric",
+      "loader_version": "0.20.1",
+      "minecraft_version": "26.3",
+      "name": "hardcore leif y sebastian",
+      "project_version": "1.0.0",
+      "trailer_url": ""
+    }
+  ],
   "schema_version": 1
 }
