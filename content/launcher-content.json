@@ -4,7 +4,7 @@
     "message": "",
     "title": "Obsidian Studios"
   },
-  "generated_at": "2026-12-16T23:20:33.800274700+00:00",
+  "generated_at": "2026-12-16T23:20:42.581668900+00:00",
   "news": [
     {
       "action": {
@@ -43,6 +43,34 @@
       "version": ""
     }
   ],
-  "projects": [],
+  "projects": [
+    {
+      "access": {
+        "guild_id": "1515139525624725616",
+        "requires_code": true,
+        "role_id": "1515139525624725618",
+        "type": "hybrid"
+      },
+      "changelog": [
+        "Mejoras de estabilidad"
+      ],
+      "description": "Minievento de rol.",
+      "featured": false,
+      "file": {
+        "sha256": "b01d008b505cc97585be83c2a49b047d6c9327d1482b5d33c2c5d602454b5f41",
+        "size": 520483002,
+        "type": "zip",
+        "url": "https://github.com/Pizzha541/testmodpack/releases/download/rol/ulisesrol.zip"
+      },
+      "id": "proyecto_lore2",
+      "image": "https://files.catbox.moe/xp4jjv.png",
+      "loader": "forge",
+      "loader_version": "47.4.10",
+      "minecraft_version": "1.20.1",
+      "name": "El Acceso Restringido",
+      "project_version": "1.0.0",
+      "trailer_url": ""
+    }
+  ],
   "schema_version": 1
 }
