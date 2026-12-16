@@ -4,7 +4,7 @@
     "message": "",
     "title": "Obsidian Studios"
   },
-  "generated_at": "2026-12-14T23:07:11.706795700+00:00",
+  "generated_at": "2026-12-16T23:08:32.129447200+00:00",
   "news": [
     {
       "action": {
@@ -44,34 +44,6 @@
     }
   ],
   "projects": [
-    {
-      "access": {
-        "guild_id": "1515139525624725616",
-        "role_id": "1515139525624725617",
-        "type": "discord_role"
-      },
-      "changelog": [
-        "Optimizacion de FPS",
-        "Nuevo sistema de voz",
-        "Correcciones de estabilidad"
-      ],
-      "description": "SMP con mods y amigos.",
-      "featured": true,
-      "file": {
-        "sha256": "54f89136204f123ffdc7da32885239d0fc76b55625493a882250cf9f67ea654c",
-        "size": 407460654,
-        "type": "zip",
-        "url": "https://github.com/Pizzha541/testmodpack/releases/download/1.0.1/Nueva.carpeta.2.zip"
-      },
-      "id": "ltdn",
-      "image": "https://files.catbox.moe/a3txg0.png",
-      "loader": "neoforge",
-      "loader_version": "21.8.53",
-      "minecraft_version": "1.21.8",
-      "name": "La Tierra de Nadie",
-      "project_version": "1.0.1",
-      "trailer_url": "https://youtu.be/qLKebIF-EtI?si=oxusD_OTGBK5r0zU"
-    },
     {
       "access": {
         "guild_id": "1515139525624725616",
