@@ -27,7 +27,7 @@ function normalizeSocialAction(payload = {}) {
 
 function createUnavailableSocialState({ backendEnabled = false, profile = {} } = {}) {
     const verified = profile.verified === true && Boolean(profile.minecraftUuid)
-    const reason = !verified ? 'minecraft_required' : backendEnabled ? 'backend_not_activated' : 'backend_disabled'
+    const reason = !verified ? 'minecraft_required' : backendEnabled ? 'social_unavailable' : 'backend_disabled'
     return Object.freeze({
         available: false,
         reason,
@@ -43,4 +43,14 @@ function createUnavailableSocialState({ backendEnabled = false, profile = {} } =
     })
 }
 
-module.exports = { SOCIAL_ACTIONS, createUnavailableSocialState, normalizeSocialAction }
+function socialCapabilityForAction(type = '') {
+    const action = cleanText(type, 48)
+    if (action === 'users.search') return 'search'
+    if (action.startsWith('request.') || action === 'friend.remove') return 'requests'
+    if (action.startsWith('user.')) return 'blocks'
+    if (action === 'presence.update') return 'presence'
+    if (action.startsWith('conversation.') || action === 'message.send') return 'chat'
+    return ''
+}
+
+module.exports = { SOCIAL_ACTIONS, createUnavailableSocialState, normalizeSocialAction, socialCapabilityForAction }

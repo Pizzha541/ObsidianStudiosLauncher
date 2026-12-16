@@ -16,8 +16,9 @@ const { Auth: MicrosoftAuth, lexicon: msmcLexicon } = require('msmc')
 const { autoUpdater } = require('electron-updater')
 const { snapshotManagedFiles } = require('./src/main/manifest-v2')
 const { loadBackendConfig } = require('./src/main/backend-config')
-const { createConvexHttpClient } = require('./src/main/convex-client')
-const { normalizeSocialAction, createUnavailableSocialState } = require('./src/main/social-contract')
+const { createApiClient } = require('./src/main/api-client')
+const { MAX_PUBLIC_CONTENT_BYTES, assertPublicContentDocument } = require('./src/main/public-content')
+const { normalizeSocialAction, createUnavailableSocialState, socialCapabilityForAction } = require('./src/main/social-contract')
 const { detectWindowsGpu, normalizeGlRenderer } = require('./src/main/hardware-info')
 const { applyKnownModSoundSettings, applyMinecraftOptionsFile, normalizeMinecraftSettings } = require('./src/main/minecraft-options')
 const { getSafeRamGB, readLauncherPreferences, saveLauncherPreferences } = require('./src/main/launcher-preferences')
@@ -58,7 +59,7 @@ let backendIdentity = null
 let backendAuthPromise = null
 
 const DISCORD_CLIENT_ID = '1381170351630848070'
-const DISPLAY_VERSION = '1.1.03'
+const DISPLAY_VERSION = '1.1.04'
 const LAUNCHER_UPDATE_URL = 'https://gist.githubusercontent.com/Pizzha541/32889023a7d8f63c93130e44197ffe6d/raw'
 const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/Pizzha541/ObsidianStudiosLauncher/releases/latest'
 const MINECRAFT_PROFILE_URL = 'https://api.minecraftservices.com/minecraft/profile'
@@ -69,13 +70,14 @@ const TOKEN_REFRESH_GRACE_MS = 5 * 60 * 1000
 
 const DATA_DIR = path.join(app.getPath('userData'), 'data')
 const SESSION_FILE = path.join(DATA_DIR, 'session.json')
+const BACKEND_SESSION_FILE = path.join(DATA_DIR, 'backend-session.secure.json')
 const MINECRAFT_PROFILE_FILE = path.join(DATA_DIR, 'minecraft-profile.json')
 const MINECRAFT_DEFAULTS_FILE = path.join(DATA_DIR, 'minecraft-defaults.json')
 const LAUNCHER_PREFERENCES_FILE = path.join(DATA_DIR, 'launcher-preferences.json')
 const LOCAL_CONFIG_FILE = path.join(__dirname, 'data', 'proyectos.json')
 const LOCAL_CONTENT_FILE = path.join(__dirname, 'content', 'launcher-content.json')
 const BACKEND_CONFIG_FILE = path.join(__dirname, 'data', app.isPackaged ? 'backend.json' : 'backend.development.json')
-const CONVEX_CATALOG_CACHE_FILE = path.join(DATA_DIR, 'convex-catalog-cache.json')
+const CONTENT_CATALOG_CACHE_FILE = path.join(DATA_DIR, 'content-catalog-cache.json')
 const LOCAL_INSTANCES_FILE = path.join(DATA_DIR, 'local-instances.json')
 const LOCAL_PACKS_DIR = path.join(DATA_DIR, 'local-packs')
 const LOCAL_IMAGES_DIR = path.join(DATA_DIR, 'local-images')
@@ -243,6 +245,7 @@ function createWindow() {
         if (!fs.existsSync(DATA_DIR)) {
             fs.mkdirSync(DATA_DIR, { recursive: true })
         }
+        tryRestoreBackendSession()
         tryAutoLogin()
         loadMinecraftProfile()
         if (minecraftProfile?.mode === 'premium' && minecraftProfile?.microsoftRefreshToken) {
@@ -776,8 +779,8 @@ function isOwnerOverrideUnlocked(projectId) {
 async function requireBackendOwner() {
     await ensureBackendSession()
     const backend = loadBackendConfig(BACKEND_CONFIG_FILE)
-    const result = await executeBackend(backend.routes.admin_authorize, 'POST', {})
-    if (result?.authorized !== true) throw Object.assign(new Error('Convex no confirmó permisos de propietario.'), { code: 'owner_required' })
+    const result = await executeBackend(backend.routes.access_check, 'POST', { purpose: 'owner_override' })
+    if (result?.authorized !== true && result?.owner !== true) throw Object.assign(new Error('OBSIDIAN BOT no confirmó permisos de propietario.'), { code: 'owner_required' })
     return true
 }
 
@@ -1306,6 +1309,26 @@ function tryAutoLogin() {
     } catch (err) {
         log('No se pudo restaurar la sesion antigua.')
         try { fs.unlinkSync(SESSION_FILE) } catch (e) {}
+    }
+}
+
+function tryRestoreBackendSession() {
+    try {
+        if (!fs.existsSync(BACKEND_SESSION_FILE)) return
+        const stored = readSecureJson(BACKEND_SESSION_FILE)
+        const token = String(stored?.sessionToken || '')
+        const expiresAt = Number(stored?.expiresAt || 0)
+        if (!token || !Number.isFinite(expiresAt) || expiresAt - Date.now() <= 60000) {
+            try { fs.unlinkSync(BACKEND_SESSION_FILE) } catch (error) {}
+            return
+        }
+        backendSessionToken = token
+        backendSessionExpiresAt = expiresAt
+        backendIdentity = stored?.profile && typeof stored.profile === 'object' ? stored.profile : null
+        log('Sesion privada de OBSIDIAN BOT restaurada desde el almacenamiento seguro de Windows.')
+    } catch (error) {
+        log(`No se pudo restaurar la sesión privada de OBSIDIAN BOT: ${error.message}`)
+        try { fs.unlinkSync(BACKEND_SESSION_FILE) } catch (cleanupError) {}
     }
 }
 
@@ -2525,23 +2548,21 @@ async function buildBackendReadiness() {
                 remoteError = summarizeError(error)
             }
         }
-        const online = remote?.ok === true && remote?.service === 'obsidian-control'
-        const productionSafe = config.environment !== 'production' || !/frugal-dogfish-259/i.test(`${config.deployment_url} ${config.http_actions_url}`)
+        const online = remote?.ok === true
         const rows = [
-            { key: 'Conexión Convex', value: online ? 'HTTP Actions disponibles y verificadas' : config.enabled ? `Sin respuesta: ${remoteError || 'contrato de salud no válido'}` : 'Desactivada para esta compilación', state: online ? 'ok' : 'warn' },
+            { key: 'Contenido público', value: config.content_enabled ? 'GitHub Raw configurado' : 'GitHub Raw desactivado', state: config.content_enabled ? 'ok' : 'warn' },
+            { key: 'Fuente activa', value: contentSource === 'github-raw' ? 'GitHub Raw' : contentSource === 'github-cache' ? 'Caché verificada de GitHub' : 'Solo instalaciones locales', state: contentSource === 'local' ? 'warn' : 'ok' },
+            { key: 'API de OBSIDIAN BOT', value: online ? 'FadeHost disponible y verificado' : config.enabled ? `Sin respuesta: ${remoteError || 'contrato de salud no válido'}` : 'Desactivada hasta publicar y validar /health', state: online ? 'ok' : 'warn' },
             { key: 'Entorno', value: config.environment === 'production' ? 'Producción' : 'Desarrollo', state: 'ok' },
-            { key: 'Catálogo y noticias', value: 'Consumidos desde HTTP Actions configuradas', state: config.enabled ? 'ok' : 'warn' },
-            { key: 'Identidad', value: 'Sesión Obsidian derivada de Minecraft verificado', state: config.enabled ? 'ok' : 'warn' },
-            { key: 'Acceso privado', value: 'Autorización y códigos validados únicamente en backend', state: config.enabled ? 'ok' : 'warn' },
-            { key: 'Seguridad de producción', value: productionSafe ? 'El despliegue dev está bloqueado en producción' : 'Configuración insegura', state: productionSafe ? 'ok' : 'error' },
+            { key: 'Acceso privado y Social', value: config.enabled ? 'Autorizados únicamente por OBSIDIAN BOT' : 'No disponibles; el contenido público continúa activo', state: config.enabled ? 'ok' : 'warn' },
         ]
         const hasError = rows.some((row) => row.state === 'error')
         return {
             state: hasError ? 'error' : online ? 'online' : 'offline',
             enabled: config.enabled === true,
             connection: online ? 'verified' : 'unavailable',
-            title: hasError ? 'La configuración requiere revisión' : online ? 'Servicios conectados' : config.enabled ? 'Convex configurado, sin conexión' : 'Backend de producción pendiente',
-            description: online ? 'Convex respondió correctamente y cumple el contrato del Launcher.' : config.enabled ? 'La configuración local es válida, pero las HTTP Actions de Convex no respondieron con el contrato esperado.' : 'La compilación permanece segura y sin backend hasta configurar el despliegue de producción.',
+            title: hasError ? 'La configuración requiere revisión' : online ? 'Contenido y servicios conectados' : config.enabled ? 'GitHub activo; FadeHost sin conexión' : 'GitHub activo; API privada pendiente',
+            description: online ? 'GitHub Raw entrega el contenido público y OBSIDIAN BOT respondió correctamente.' : config.enabled ? 'El contenido público continúa desde GitHub, pero la API privada no respondió.' : 'Catálogo y noticias funcionan con GitHub Raw. Social y accesos privados esperan que FadeHost publique y valide /health.',
             checked_at: checkedAt,
             rows
         }
@@ -3180,62 +3201,56 @@ async function installLoader(basePath, gamePath, project) {
 
 async function fetchRemoteConfig() {
     const backendConfig = loadBackendConfig(BACKEND_CONFIG_FILE)
-    const setUnavailable = (source = 'convex-unavailable') => {
+    const setLocalOnly = () => {
         remoteServerList = []
         remoteNewsList = []
-        contentSource = source
+        contentSource = 'local'
         localServerList = readLocalInstances()
         refreshCombinedCatalog()
     }
 
-    if (!backendConfig.enabled) {
-        setUnavailable('convex-disabled')
-        log(`Convex está desactivado en ${backendConfig.environment}; las instalaciones locales siguen disponibles.`)
+    if (!backendConfig.content_enabled) {
+        setLocalOnly()
+        log('GitHub Raw está desactivado; las instalaciones locales siguen disponibles.')
         return
     }
-
     try {
-        log(`Sincronizando catálogo y noticias desde Convex (${backendConfig.environment})...`)
-        const [catalog, news] = await Promise.all([
-            executeBackend(backendConfig.routes.catalog, 'GET', {}, { authenticated: false }),
-            executeBackend(backendConfig.routes.news, 'GET', {}, { authenticated: false })
-        ])
-        const document = { ...catalog, news: Array.isArray(news?.news) ? news.news : [] }
+        log('Sincronizando catálogo y noticias desde GitHub Raw...')
+        const response = await axios.get(backendConfig.raw_content_url, {
+            timeout: backendConfig.request_timeout_ms || 20000,
+            responseType: 'json',
+            headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+            maxContentLength: MAX_PUBLIC_CONTENT_BYTES,
+            maxBodyLength: MAX_PUBLIC_CONTENT_BYTES
+        })
+        const document = assertPublicContentDocument(response.data)
         const content = normalizeContentDocument(document)
         remoteServerList = content.projects
         remoteNewsList = content.news
-        contentSource = 'convex'
+        contentSource = 'github-raw'
         fs.mkdirSync(DATA_DIR, { recursive: true })
-        writeFileAtomic(CONVEX_CATALOG_CACHE_FILE, JSON.stringify({
-            provider: 'convex',
-            environment: backendConfig.environment,
-            deployment_url: backendConfig.deployment_url,
-            cached_at: new Date().toISOString(),
-            payload: document
-        }, null, 2))
+        writeFileAtomic(CONTENT_CATALOG_CACHE_FILE, JSON.stringify({ provider: 'github', raw_content_url: backendConfig.raw_content_url, cached_at: new Date().toISOString(), payload: document }, null, 2))
         localServerList = readLocalInstances()
         refreshCombinedCatalog()
-        log(`Catálogo Convex sincronizado: ${remoteServerList.length} proyectos y ${remoteNewsList.length} noticias.`)
+        log(`Catálogo GitHub sincronizado: ${remoteServerList.length} proyectos y ${remoteNewsList.length} noticias.`)
         return
     } catch (error) {
-        log(`Convex no está disponible: ${summarizeError(error)}`)
+        log(`GitHub Raw no está disponible o entregó contenido inválido: ${summarizeError(error)}`)
     }
-
     try {
-        const cached = readContentFile(CONVEX_CATALOG_CACHE_FILE)
-        if (cached?.provider !== 'convex' || cached?.environment !== backendConfig.environment || cached?.deployment_url !== backendConfig.deployment_url) {
-            throw new Error('La caché pertenece a otro despliegue.')
-        }
+        const cached = readContentFile(CONTENT_CATALOG_CACHE_FILE)
+        if (cached?.provider !== 'github' || cached?.raw_content_url !== backendConfig.raw_content_url) throw new Error('La caché pertenece a otra fuente.')
+        assertPublicContentDocument(cached.payload)
         const content = normalizeContentDocument(cached.payload)
         remoteServerList = content.projects
         remoteNewsList = content.news
-        contentSource = 'convex-cache'
+        contentSource = 'github-cache'
         localServerList = readLocalInstances()
         refreshCombinedCatalog()
-        log('Se utilizó la última caché verificada del mismo despliegue Convex.')
+        log('Se utilizó la última caché válida de GitHub Raw.')
     } catch {
-        setUnavailable()
-        log('Convex no respondió y no existe una caché compatible. No se consultó ninguna fuente remota alternativa.')
+        setLocalOnly()
+        log('GitHub Raw no respondió y no existe una caché válida. Se mantienen las instalaciones locales.')
     }
 }
 
@@ -3246,7 +3261,7 @@ ipcMain.on('refresh-catalog', async () => {
 ipcMain.handle('refresh-catalog-now', async () => {
     await fetchRemoteConfig()
     return {
-        ok: !['convex-unavailable', 'convex-disabled'].includes(contentSource),
+        ok: contentSource !== 'local',
         source: contentSource,
         projects: remoteServerList.length,
         news: remoteNewsList.length,
@@ -3924,7 +3939,7 @@ ipcMain.on('recheck-discord-access', async (event, data = {}) => {
         const result = await checkProjectAccessWithBackend(project)
         if (requestId && requestId !== latestAccessRequestId) return
         if (!result.granted) {
-            event.reply('access-denied', { ...responseMeta, code: result.reason || 'access_denied', message: result.message || 'Convex no confirmó el acceso a esta instancia.' })
+            event.reply('access-denied', { ...responseMeta, code: result.reason || 'access_denied', message: result.message || 'OBSIDIAN BOT no confirmó el acceso a esta instancia.' })
             return
         }
         currentProject = project
@@ -3969,7 +3984,7 @@ ipcMain.on('request-server-access', async (event, data = {}) => {
         }
         currentProject = project
         const instanceState = getInstanceState(project)
-        log(`Acceso a [${project.name}] autorizado por Convex mediante ${result.method || 'entitlement'}.`)
+        log(`Acceso a [${project.name}] autorizado por OBSIDIAN BOT mediante ${result.method || 'entitlement'}.`)
         event.reply('access-granted', { project, ...instanceState, accessMethod: result.method || 'entitlement', ...responseMeta })
     } catch (error) {
         event.reply('access-denied', { ...responseMeta, code: error.code || 'backend_unavailable', message: summarizeError(error) })
@@ -3993,13 +4008,18 @@ async function completeDiscordLogin(accessToken) {
             : ''
     }
     const backend = loadBackendConfig(BACKEND_CONFIG_FILE)
-    await ensureBackendSession()
-    const linked = await executeBackend(backend.routes.discord_link, 'POST', { accessToken })
-    if (linked?.linked !== true) throw Object.assign(new Error(linked?.message || 'Convex no confirmó la vinculación de Discord.'), { code: 'discord_link_rejected' })
+    if (backend.enabled) {
+        await ensureBackendSession()
+        const linked = await executeBackend(backend.routes.discord_link, 'POST', { accessToken })
+        if (linked?.linked !== true) throw Object.assign(new Error(linked?.message || 'OBSIDIAN BOT no confirmó la vinculación de Discord.'), { code: 'discord_link_rejected' })
+        if (linked.sessionToken) acceptBackendSession(linked)
+    }
     discordUser = pendingUser
     saveSecureJson(SESSION_FILE, discordUser)
     sendToRenderer('discord-login-success', getSafeDiscordUser())
-    log(`Discord vinculado mediante Convex: ${discordUser.global_name || discordUser.username}`)
+    log(backend.enabled
+        ? `Discord vinculado mediante OBSIDIAN BOT: ${discordUser.global_name || discordUser.username}`
+        : `Identidad de Discord guardada localmente: ${discordUser.global_name || discordUser.username}. Los roles privados esperan la API de FadeHost.`)
 }
 
 function createDiscordCallbackPage() {
@@ -4127,7 +4147,10 @@ ipcMain.on('login-discord', () => {
 ipcMain.on('logout-discord', async () => {
     try {
         const backend = loadBackendConfig(BACKEND_CONFIG_FILE)
-        if (backend.enabled && backendSessionToken) await executeBackend(backend.routes.discord_unlink, 'POST', {})
+        if (backend.enabled && backendSessionToken) {
+            const unlinked = await executeBackend(backend.routes.discord_unlink, 'POST', {})
+            if (unlinked?.sessionToken) acceptBackendSession(unlinked)
+        }
     } catch (error) {
         log(`No se pudo confirmar la desvinculación remota de Discord: ${summarizeError(error)}`)
     }
@@ -4368,7 +4391,7 @@ ipcMain.on('logout-minecraft', async () => {
         const backend = loadBackendConfig(BACKEND_CONFIG_FILE)
         if (backend.enabled && backendSessionToken) await executeBackend(backend.routes.session_logout, 'POST', {})
     } catch (error) {
-        log(`No se pudo cerrar la sesión remota de Convex: ${summarizeError(error)}`)
+        log(`No se pudo cerrar la sesión remota de OBSIDIAN BOT: ${summarizeError(error)}`)
     } finally {
         clearBackendSession()
     }
@@ -4870,11 +4893,14 @@ function clearBackendSession() {
     backendSessionToken = ''
     backendSessionExpiresAt = 0
     backendIdentity = null
+    if (fs.existsSync(BACKEND_SESSION_FILE)) {
+        try { fs.unlinkSync(BACKEND_SESSION_FILE) } catch (error) {}
+    }
 }
 
-function getConvexClient() {
+function getPrivateApiClient() {
     const config = loadBackendConfig(BACKEND_CONFIG_FILE)
-    return createConvexHttpClient({
+    return createApiClient({
         axios,
         config,
         getSessionToken: () => backendSessionToken,
@@ -4885,15 +4911,20 @@ function getConvexClient() {
 async function executeBackend(pathname, method = 'GET', body = {}, options = {}) {
     const authenticated = options.authenticated !== false
     if (authenticated) await ensureBackendSession()
-    return getConvexClient()(pathname, method, body, { ...options, authenticated })
+    return getPrivateApiClient()(pathname, method, body, { ...options, authenticated })
 }
 
 function acceptBackendSession(result) {
     const token = String(result?.sessionToken || '')
-    if (!token) throw Object.assign(new Error('Convex no devolvió una sesión de Obsidian válida.'), { code: 'invalid_session_response' })
+    if (!token) throw Object.assign(new Error('La API de OBSIDIAN BOT no devolvió una sesión válida.'), { code: 'invalid_session_response' })
     backendSessionToken = token
     backendSessionExpiresAt = Date.now() + Math.max(300, Number(result.expiresIn) || 3600) * 1000
     backendIdentity = result.profile && typeof result.profile === 'object' ? result.profile : null
+    saveSecureJson(BACKEND_SESSION_FILE, {
+        sessionToken: backendSessionToken,
+        expiresAt: backendSessionExpiresAt,
+        profile: backendIdentity
+    })
     return backendIdentity
 }
 
@@ -4902,7 +4933,7 @@ async function ensureBackendSession(force = false) {
     if (backendAuthPromise) return backendAuthPromise
     backendAuthPromise = (async () => {
         const backend = loadBackendConfig(BACKEND_CONFIG_FILE)
-        const client = getConvexClient()
+        const client = getPrivateApiClient()
         if (!force && backendSessionToken) {
             try {
                 const refreshed = await client(backend.routes.session_refresh, 'POST', {}, { authenticated: true, idempotent: true })
@@ -4918,7 +4949,7 @@ async function ensureBackendSession(force = false) {
         if (!authorization?.access_token) throw Object.assign(new Error('No se pudo verificar la sesión de Minecraft.'), { code: 'minecraft_required' })
         const result = await client(backend.routes.minecraft_exchange, 'POST', { accessToken: authorization.access_token }, { authenticated: false })
         acceptBackendSession(result)
-        log(`Convex conectado para el perfil verificado ${backendIdentity?.minecraftName || minecraftProfile.username}.`)
+        log(`OBSIDIAN BOT conectado para el perfil verificado ${backendIdentity?.minecraftName || minecraftProfile.username}.`)
         return backendIdentity
     })().finally(() => { backendAuthPromise = null })
     return backendAuthPromise
@@ -4940,6 +4971,11 @@ ipcMain.on('social-action', async (event, payload = {}) => {
         const backend = loadBackendConfig(BACKEND_CONFIG_FILE)
         const action = normalizeSocialAction(payload)
         await ensureBackendSession()
+        const state = await executeBackend(backend.routes.social_state)
+        const capability = socialCapabilityForAction(action.type)
+        if (state?.available !== true || (capability && state?.capabilities?.[capability] !== true)) {
+            throw Object.assign(new Error('Esta función social todavía no está disponible en OBSIDIAN BOT.'), { code: 'social_not_implemented', status: 503 })
+        }
         const result = action.type === 'users.search'
             ? await executeBackend(`${backend.routes.social_users}?q=${encodeURIComponent(action.query)}`)
             : await executeBackend(backend.routes.social_actions, 'POST', { action: action.type, targetId: action.targetId, message: action.message, presence: action.presence, activity: action.activity, projectId: action.projectId })

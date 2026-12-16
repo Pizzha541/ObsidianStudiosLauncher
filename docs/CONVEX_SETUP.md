@@ -1,4 +1,6 @@
-# Preparación de Convex para el Launcher
+# ARCHIVADO — Preparación Convex descartada
+
+> Documento histórico. No debe utilizarse para configurar el Launcher actual. Consulta `GITHUB-FADEHOST.md`.
 
 ## Desarrollo
 

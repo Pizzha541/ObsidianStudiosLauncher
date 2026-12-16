@@ -1,0 +1,12 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+const { validatePublicContentDocument } = require('../src/main/public-content')
+
+const root = path.join(__dirname, '..')
+const content = JSON.parse(fs.readFileSync(path.join(root, 'content', 'launcher-content.json'), 'utf8'))
+assert.deepStrictEqual(validatePublicContentDocument(content), [])
+assert(validatePublicContentDocument({ projects: [{ id: 'x', name: 'X', access_code: 'secret' }], news: [] }).some((message) => message.includes('campo sensible')))
+assert(validatePublicContentDocument({ projects: [{ id: 'x', name: 'X', file: { url: 'http://unsafe.test/a.zip' } }], news: [] }).some((message) => message.includes('HTTPS')))
+assert(validatePublicContentDocument({ projects: [{ id: 'x', name: 'X', access: { type: 'discord_role', guild_id: 'bad', role_id: 'bad' } }], news: [] }).length >= 2)
+console.log('GitHub Raw public content validation: OK')

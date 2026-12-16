@@ -1113,9 +1113,12 @@ body.is-installing .btn.install::after {
 .social-header-actions > label { color: #8e859a; display: grid; font-size: 8px; font-weight: 800; gap: 4px; text-transform: uppercase; }
 .social-header-actions select { background: #0d0b12; border: 1px solid rgba(255,255,255,.1); border-radius: 7px; color: #dcd3e6; font: inherit; font-size: 10px; height: 34px; padding: 0 26px 0 9px; }
 .social-header-actions select:disabled { cursor: not-allowed; opacity: .48; }
+.social-refresh { align-self: end; height: 34px; min-width: 76px; }
+.social-refresh.is-loading { cursor: wait; opacity: .62; }
 .social-header-state { align-items: center; background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.085); border-radius: 9px; display: flex; flex: 0 0 auto; gap: 10px; min-width: 230px; padding: 10px 12px; }
 .social-header-state > i { background: #ffbd62; border-radius: 50%; box-shadow: 0 0 0 5px rgba(255,189,98,.1); height: 8px; width: 8px; }
 .social-header-state[data-state="online"] > i { background: #45dfa8; box-shadow: 0 0 0 5px rgba(69,223,168,.1); }
+.social-header-state[data-state="loading"] > i { animation: socialPulse 1s ease-in-out infinite; background: #a75aff; box-shadow: 0 0 0 5px rgba(167,90,255,.1); }
 .social-header-state span { display: grid; gap: 3px; }
 .social-header-state b { color: #eee8f7; font-size: 11px; }
 .social-header-state small { color: #9e95aa; font-size: 9px; }
@@ -1134,6 +1137,9 @@ body.is-installing .btn.install::after {
 .social-empty > i { align-items: center; background: rgba(152,88,255,.1); border: 1px solid rgba(152,88,255,.22); border-radius: 50%; color: #bd8cff; display: flex; font-size: 17px; font-style: normal; height: 38px; justify-content: center; width: 38px; }
 .social-empty strong { color: #e9e2f2; font-size: 12px; }
 .social-empty span { font-size: 10px; line-height: 1.45; max-width: 340px; }
+.social-empty-with-action { gap: 9px; }
+.social-empty-action { margin-top: 5px; }
+.social-hub-card.is-busy .social-row-actions, .social-hub-card.is-busy .social-compose, .social-hub-card.is-busy .social-search { opacity: .55; pointer-events: none; }
 .social-user-row { align-items: center; border: 1px solid transparent; border-radius: 8px; display: grid; gap: 10px; grid-template-columns: 38px minmax(0, 1fr) auto; min-height: 58px; padding: 8px; }
 .social-user-row:hover { background: rgba(255,255,255,.028); border-color: rgba(255,255,255,.075); }
 .social-avatar { align-items: center; background: linear-gradient(135deg, #5d2b9d, #1c1329); border: 1px solid rgba(185,126,255,.34); border-radius: 9px; color: #f4eaff; display: flex; font-size: 11px; font-weight: 900; height: 38px; justify-content: center; position: relative; width: 38px; }
@@ -1185,6 +1191,7 @@ body.is-installing .btn.install::after {
 .social-activity-row strong { color: #eee8f5; font-size: 11px; }
 .social-activity-row span { color: #9b92a5; font-size: 9px; line-height: 1.4; }
 .social-activity-row small { color: #716a79; font-size: 8px; }
+@keyframes socialPulse { 0%, 100% { transform: scale(.82); opacity: .7; } 50% { transform: scale(1.12); opacity: 1; } }
 .admin-page .admin-entry-card { flex: 0 0 auto; margin: 0 0 10px; padding: 10px 12px !important; }
 .admin-page .admin-entry-status { min-height: 42px; padding: 8px 10px; }
 .admin-console-card { background: var(--obs-surface); border: 1px solid var(--obs-line); border-radius: var(--obs-radius); display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }

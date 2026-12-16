@@ -1,13 +1,22 @@
 # Changelog
 
+## 1.1.04 (internamente 1.1.4) - 2026-12-16
+
+- Catálogo y noticias servidos desde GitHub Raw con validación, caché atómica y respaldo de instalaciones locales.
+- API privada conectada a OBSIDIAN BOT en FadeHost para sesiones Minecraft, Discord y comprobación de roles.
+- Eliminados Appwrite y Convex del runtime y del instalador, conservando únicamente documentación histórica archivada.
+- Social ahora informa capacidades reales, evita acciones duplicadas y ofrece carga, reintento y estados claros en español e inglés.
+- Las funciones sociales que aún no existen en el servidor se mantienen desactivadas sin mostrar datos ficticios.
+
 ## 1.1.03 (internamente 1.1.3) - 2026-12-12
 
 - Actualizado Discord al nuevo Application ID `1381170351630848070`.
 - El OAuth del Launcher solicita únicamente identidad y descarta el token del usuario después de vincularlo.
-- Migrado el cliente del Launcher a Convex como único backend, sin fallback operativo a Appwrite.
-- Separadas las configuraciones Convex de desarrollo y producción; la aplicación instalada nunca utiliza el deployment de desarrollo.
-- Catálogo, noticias, sesiones, Social y autorización privada preparados para las HTTP Actions de Obsidian Control.
-- Retirado del paquete el código histórico de administración, Appwrite y sus Functions.
+- Catálogo y noticias migrados a GitHub Raw con validación estricta, caché atómica y respaldo local.
+- API privada conectada a OBSIDIAN BOT en FadeHost mediante sesiones cifradas por `safeStorage`, sin secretos permanentes en el Launcher.
+- Accesos privados y Social se deniegan de forma segura mientras FadeHost no esté disponible; el contenido público continúa funcionando.
+- Social distingue Microsoft pendiente, servicio inaccesible y backend social aún no desplegado; incluye reintento, carga, prevención de acciones duplicadas y traducción español/inglés.
+- Retirados del runtime los clientes y transportes históricos de Appwrite y Convex.
 - Conservadas las instalaciones locales y retiradas del catálogo, los manifiestos, las descargas GitHub y la configuración de Minecraft.
 
 ## 1.1.01 (internamente 1.1.1) - 2026-12-02

@@ -128,6 +128,7 @@ const socialList = document.getElementById('social-list')
 const socialDetail = document.getElementById('social-detail')
 const socialSearchInput = document.getElementById('social-search-input')
 const socialPresenceSelect = document.getElementById('social-presence-select')
+const socialRefreshButton = document.getElementById('social-refresh-button')
 const downloadCenterModal = document.getElementById('download-center-modal')
 const downloadMini = document.getElementById('download-mini')
 const downloadTitle = document.getElementById('download-title')
@@ -206,10 +207,12 @@ let lastDiagnosticReport = ''
 let lastDiagnosticData = null
 let lastBackendReadiness = null
 let lastDownloadState = null
-let socialState = { available: false, reason: 'backend_disabled', friends: [], incomingRequests: [], outgoingRequests: [], blockedUsers: [], notifications: [], conversations: [], capabilities: {} }
+let socialState = { available: false, loading: false, reason: 'backend_disabled', friends: [], incomingRequests: [], outgoingRequests: [], blockedUsers: [], notifications: [], conversations: [], capabilities: {} }
 let activeSocialView = 'friends'
 let socialRequestSequence = 0
 let selectedSocialTarget = ''
+let socialActionPending = false
+let socialRefreshTimer = null
 
 const translations = {
     es: {
@@ -270,7 +273,7 @@ const translations = {
         'services.title': 'Servicios y backend',
         'services.copy': 'Disponibilidad real y configuración de seguridad.',
         'services.checking': 'Comprobando',
-        'services.checkingConvex': 'Comprobando Convex...',
+        'services.checkingApi': 'Comprobando GitHub y OBSIDIAN BOT...',
         'services.validating': 'Validando el servicio y los contratos locales.',
         'services.checkingServices': 'Comprobando servicios...',
         'services.pendingCheck': 'Última comprobación: pendiente',
@@ -309,7 +312,26 @@ const translations = {
         'nav.instances': 'Instancias',
         'nav.news': 'Noticias',
         'nav.account': 'Mi Cuenta',
+        'nav.social': 'Social',
         'nav.settings': 'Configuracion',
+        'social.subtitle': 'Amigos, mensajes y actividad de tu comunidad Minecraft.',
+        'social.presence': 'Presencia',
+        'social.online': 'En línea',
+        'social.away': 'Ausente',
+        'social.busy': 'Ocupado',
+        'social.invisible': 'Invisible',
+        'social.connecting': 'Conectando Social',
+        'social.checking': 'Comprobando el servicio...',
+        'social.friends': 'Amigos',
+        'social.messages': 'Mensajes',
+        'social.requests': 'Solicitudes',
+        'social.activity': 'Actividad',
+        'social.blocked': 'Bloqueados',
+        'social.searchPlaceholder': 'Buscar jugador de Minecraft...',
+        'social.loading': 'Cargando estado social',
+        'social.checkingSession': 'Comprobando tu sesión segura.',
+        'social.panel': 'Panel social',
+        'social.selectPerson': 'Selecciona una persona o conversación.',
         'account.subtitle': 'Tu identidad, skin y conexiones.',
         'settings.kicker': 'Preferencias del launcher',
         'settings.title': 'Configuracion',
@@ -491,7 +513,7 @@ const translations = {
         'services.title': 'Services and backend',
         'services.copy': 'Real availability and security configuration.',
         'services.checking': 'Checking',
-        'services.checkingConvex': 'Checking Convex...',
+        'services.checkingApi': 'Checking GitHub and OBSIDIAN BOT...',
         'services.validating': 'Validating the service and local contracts.',
         'services.checkingServices': 'Checking services...',
         'services.pendingCheck': 'Last check: pending',
@@ -530,7 +552,26 @@ const translations = {
         'nav.instances': 'Instances',
         'nav.news': 'News',
         'nav.account': 'My Account',
+        'nav.social': 'Social',
         'nav.settings': 'Settings',
+        'social.subtitle': 'Friends, messages, and activity from your Minecraft community.',
+        'social.presence': 'Presence',
+        'social.online': 'Online',
+        'social.away': 'Away',
+        'social.busy': 'Busy',
+        'social.invisible': 'Invisible',
+        'social.connecting': 'Connecting Social',
+        'social.checking': 'Checking the service...',
+        'social.friends': 'Friends',
+        'social.messages': 'Messages',
+        'social.requests': 'Requests',
+        'social.activity': 'Activity',
+        'social.blocked': 'Blocked',
+        'social.searchPlaceholder': 'Search Minecraft player...',
+        'social.loading': 'Loading social status',
+        'social.checkingSession': 'Checking your secure session.',
+        'social.panel': 'Social panel',
+        'social.selectPerson': 'Select a person or conversation.',
         'account.subtitle': 'Your identity, skin, and connections.',
         'settings.kicker': 'Launcher preferences',
         'settings.title': 'Settings',
@@ -803,6 +844,7 @@ function applyLanguage(language = currentLanguage) {
     renderDiscordState(lastDiscordUser)
     if (lastDiagnosticData) renderDiagnosticReport(lastDiagnosticData)
     if (lastBackendReadiness) renderBackendReadiness(lastBackendReadiness)
+    renderSocialState(socialState)
 }
 
 const languageNames = { es: 'Espanol', en: 'English' }
@@ -2355,7 +2397,7 @@ window.switchTab = function(tabId) {
         ipcRenderer.send('request-diagnostic-report')
         ipcRenderer.send('request-backend-readiness')
     }
-    if (requestedTab === 'social') ipcRenderer.send('request-social-state')
+    if (requestedTab === 'social') window.refreshSocialState()
 }
 window.openSupport = function() { ipcRenderer.send('open-external-url', SUPPORT_URL) }
 window.openCommunityDiscord = function() { ipcRenderer.send('open-external-url', BUG_DISCORD_URL) }
@@ -2497,7 +2539,7 @@ window.refreshCatalog = async function(options = {}) {
     if (button) { button.disabled = true; button.classList.add('is-loading') }
     try {
         const result = await ipcRenderer.invoke('refresh-catalog-now')
-        if (!result?.ok) throw new Error('Convex no respondió y no existe una caché verificada disponible.')
+        if (!result?.ok) throw new Error('GitHub Raw no respondió y no existe una caché válida; se mantienen las instalaciones locales.')
         if (!options.quiet) showToast(`Catálogo actualizado: ${Number(result.projects || 0)} proyectos y ${Number(result.news || 0)} noticias.`, 'success')
         return result
     } catch (error) {
@@ -2536,7 +2578,9 @@ function localizeStatusText(value) {
         'Pendiente de comprobar': 'Pending check',
         'Falta configurar': 'Not configured',
         'No se pudo sincronizar': 'Could not sync',
-        'Conexión Convex': 'Convex connection',
+        'Contenido público': 'Public content',
+        'Fuente activa': 'Active source',
+        'API de OBSIDIAN BOT': 'OBSIDIAN BOT API',
         'Esquema local': 'Local schema',
         'Obsidian API': 'Obsidian API',
         'Tareas automáticas': 'Automated jobs',
@@ -2637,6 +2681,10 @@ function socialInitials(name) {
     return String(name || '?').split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
 }
 
+function socialLocale(es, en) {
+    return currentLanguage === 'en' ? en : es
+}
+
 function socialProfileName(item = {}) {
     const profile = item.user || item.peer || item
     return profile.minecraftName || profile.minecraft_name || profile.name || profile.username || 'Jugador'
@@ -2651,6 +2699,51 @@ function socialEmpty(title, copy) {
     return '<div class="social-empty"><i aria-hidden="true">◇</i><strong>' + escapeHtml(title) + '</strong><span>' + escapeHtml(copy) + '</span></div>'
 }
 
+function socialEmptyAction(title, copy, actionLabel = '', action = '') {
+    const button = actionLabel && action
+        ? '<button class="btn-secondary primary social-empty-action" type="button" onclick="' + action + '">' + escapeHtml(actionLabel) + '</button>'
+        : ''
+    return '<div class="social-empty social-empty-with-action"><i aria-hidden="true">◇</i><strong>' + escapeHtml(title) + '</strong><span>' + escapeHtml(copy) + '</span>' + button + '</div>'
+}
+
+function socialUnavailablePresentation(reason = socialState.reason) {
+    const english = currentLanguage === 'en'
+    if (reason === 'minecraft_required' || reason === 'backend_session_required') return {
+        title: english ? 'Connect your Minecraft account' : 'Conecta tu cuenta de Minecraft',
+        copy: english ? 'Sign in with Microsoft to create a verified profile and use Obsidian Social.' : 'Inicia sesión con Microsoft para crear un perfil verificado y usar Obsidian Social.',
+        actionLabel: english ? 'Sign in with Microsoft' : 'Iniciar con Microsoft',
+        action: 'loginMinecraftPremium()'
+    }
+    if (reason === 'social_not_implemented' || reason === 'social_unavailable') return {
+        title: english ? 'Social is being prepared' : 'Social está en preparación',
+        copy: english ? 'Your secure session is ready. Friends, presence, and chat still need server-side storage in OBSIDIAN BOT.' : 'Tu sesión segura está lista. Amigos, presencia y chat todavía necesitan almacenamiento del lado de OBSIDIAN BOT.',
+        actionLabel: english ? 'Check again' : 'Comprobar de nuevo',
+        action: 'refreshSocialState(true)'
+    }
+    if (reason === 'backend_disabled' || reason === 'backend_url_missing') return {
+        title: english ? 'Private service is not configured' : 'El servicio privado no está configurado',
+        copy: english ? 'Public instances remain available. Social requires the OBSIDIAN BOT API.' : 'Las instancias públicas siguen disponibles. Social requiere la API de OBSIDIAN BOT.',
+        actionLabel: english ? 'Check again' : 'Comprobar de nuevo',
+        action: 'refreshSocialState(true)'
+    }
+    return {
+        title: english ? 'Social service is unavailable' : 'El servicio Social no está disponible',
+        copy: english ? 'The launcher could not reach the social service. Your instances and public content continue working.' : 'El Launcher no pudo comunicarse con el servicio social. Tus instancias y el contenido público continúan funcionando.',
+        actionLabel: english ? 'Retry' : 'Reintentar',
+        action: 'refreshSocialState(true)'
+    }
+}
+
+function socialCapabilityForAction(type = '') {
+    type = String(type || '')
+    if (type === 'users.search') return 'search'
+    if (type.startsWith('request.') || type === 'friend.remove') return 'requests'
+    if (type.startsWith('user.')) return 'blocks'
+    if (type === 'presence.update') return 'presence'
+    if (type.startsWith('conversation.') || type === 'message.send') return 'chat'
+    return ''
+}
+
 function socialAvatar(profile = {}, name = 'Jugador', size = '') {
     const skinUrl = String(profile.skinUrl || profile.skin_url || '')
     const safeSkin = /^https:\/\//i.test(skinUrl) ? skinUrl : ''
@@ -2663,7 +2756,7 @@ function socialUserRow(item = {}, actions = '') {
     const name = socialProfileName(item)
     const profile = item.user || item.peer || item
     const presence = ['online', 'away', 'busy', 'playing'].includes(profile.presence) ? profile.presence : 'offline'
-    const activity = profile.activity || (presence === 'playing' ? 'Jugando Minecraft' : presence === 'online' ? 'En línea' : 'Desconectado')
+    const activity = profile.activity || (presence === 'playing' ? socialLocale('Jugando Minecraft', 'Playing Minecraft') : presence === 'online' ? socialLocale('En línea', 'Online') : socialLocale('Desconectado', 'Offline'))
     return '<article class="social-user-row" data-user-id="' + escapeHtml(id) + '">' + socialAvatar({ ...profile, presence }, name) + '<button class="social-user-main" onclick="selectSocialUser(\'' + escapeHtml(id) + '\')"><strong>' + escapeHtml(name) + '</strong><small>' + escapeHtml(activity) + '</small></button><div class="social-row-actions">' + actions + '</div></article>'
 }
 
@@ -2673,21 +2766,26 @@ function renderSocialDetail() {
         const active = socialState.activeConversation || null
         const messages = active?.messages || []
         const ownId = socialState.profile?.id || ''
-        const messageHtml = messages.length ? messages.map((message) => '<article class="social-message ' + (message.sender_id === ownId ? 'mine' : 'theirs') + '"><p>' + escapeHtml(message.content) + '</p><span>' + escapeHtml(message.status || 'sent') + ' · ' + escapeHtml(message.created_at || '') + '</span></article>').join('') : socialEmpty(active ? 'Aún no hay mensajes' : 'Selecciona una conversación', socialState.available ? 'El historial se actualiza al abrir el chat.' : 'Inicia sesión con Minecraft para conectar el chat.')
+        const messageHtml = messages.length ? messages.map((message) => '<article class="social-message ' + (message.sender_id === ownId ? 'mine' : 'theirs') + '"><p>' + escapeHtml(message.content) + '</p><span>' + escapeHtml(message.status || socialLocale('enviado', 'sent')) + ' · ' + escapeHtml(message.created_at || '') + '</span></article>').join('') : socialEmpty(active ? socialLocale('Aún no hay mensajes', 'No messages yet') : socialLocale('Selecciona una conversación', 'Select a conversation'), socialState.available ? socialLocale('El historial se actualiza al abrir el chat.', 'History refreshes when you open the chat.') : socialLocale('Conecta Minecraft para habilitar el chat.', 'Connect Minecraft to enable chat.'))
         const canSend = Boolean(socialState.capabilities?.chat && active?.conversationId)
-        socialDetail.innerHTML = '<div class="social-chat-shell"><header><div><span>Chat privado</span><strong>' + escapeHtml(active?.title || (active ? 'Conversación activa' : 'Selecciona un amigo')) + '</strong></div><span class="social-encryption-note">Solo amigos</span></header><div class="social-chat-messages">' + messageHtml + '</div><form class="social-compose" onsubmit="sendSocialMessage(event)"><input id="social-message-input" maxlength="2000" placeholder="Escribe un mensaje..." ' + (canSend ? '' : 'disabled') + '><button class="btn-secondary primary" ' + (canSend ? '' : 'disabled') + '>Enviar</button></form></div>'
+        socialDetail.innerHTML = '<div class="social-chat-shell"><header><div><span>' + escapeHtml(socialLocale('Chat privado', 'Private chat')) + '</span><strong>' + escapeHtml(active?.title || (active ? socialLocale('Conversación activa', 'Active conversation') : socialLocale('Selecciona un amigo', 'Select a friend'))) + '</strong></div><span class="social-encryption-note">' + escapeHtml(socialLocale('Solo amigos', 'Friends only')) + '</span></header><div class="social-chat-messages">' + messageHtml + '</div><form class="social-compose" onsubmit="sendSocialMessage(event)"><input id="social-message-input" maxlength="2000" placeholder="' + escapeHtml(socialLocale('Escribe un mensaje...', 'Write a message...')) + '" ' + (canSend ? '' : 'disabled') + '><button class="btn-secondary primary" ' + (canSend ? '' : 'disabled') + '>' + escapeHtml(socialLocale('Enviar', 'Send')) + '</button></form></div>'
         return
     }
     const allUsers = [...(socialState.friends || []), ...(socialState.searchResults || []), ...(socialState.blockedUsers || [])]
     const item = allUsers.find((candidate) => String(candidate.id || candidate.userId || candidate.user_id) === selectedSocialTarget)
     if (!item) {
-        socialDetail.innerHTML = socialState.available
-            ? '<div class="social-quick-start"><span>Obsidian Social</span><h3>Tu comunidad Minecraft</h3><p>Encuentra jugadores verificados, gestiona solicitudes y abre chats privados solo con tus amigos.</p><div><button class="btn-secondary primary" onclick="setSocialView(\'search\')">Buscar jugadores</button><button class="btn-secondary" onclick="setSocialView(\'requests\')">Ver solicitudes</button></div></div>'
-            : socialEmpty('Social requiere Minecraft', 'Inicia sesión con Microsoft para crear tu perfil verificado y sincronizar tus contactos.')
+        if (socialState.available) {
+            socialDetail.innerHTML = currentLanguage === 'en'
+                ? '<div class="social-quick-start"><span>Obsidian Social</span><h3>Your Minecraft community</h3><p>Find verified players, manage requests, and open private chats with your friends.</p><div><button class="btn-secondary primary" onclick="setSocialView(\'search\')">Find players</button><button class="btn-secondary" onclick="setSocialView(\'requests\')">View requests</button></div></div>'
+                : '<div class="social-quick-start"><span>Obsidian Social</span><h3>Tu comunidad Minecraft</h3><p>Encuentra jugadores verificados, gestiona solicitudes y abre chats privados solo con tus amigos.</p><div><button class="btn-secondary primary" onclick="setSocialView(\'search\')">Buscar jugadores</button><button class="btn-secondary" onclick="setSocialView(\'requests\')">Ver solicitudes</button></div></div>'
+        } else {
+            const unavailable = socialUnavailablePresentation()
+            socialDetail.innerHTML = socialEmptyAction(unavailable.title, unavailable.copy, unavailable.actionLabel, unavailable.action)
+        }
         return
     }
     const name = socialProfileName(item)
-    socialDetail.innerHTML = '<div class="social-profile-detail"><div class="social-profile-hero">' + socialAvatar(item, name, 'large') + '<div><span>Perfil de Minecraft</span><h3>' + escapeHtml(name) + '</h3><p>' + escapeHtml(item.activity || 'Sin actividad pública') + '</p></div></div><div class="social-profile-actions"><button class="btn-secondary primary" onclick="openSocialConversation(\'' + escapeHtml(selectedSocialTarget) + '\')">Mensaje</button><button class="btn-secondary" onclick="runSocialAction(\'user.block\', \'' + escapeHtml(selectedSocialTarget) + '\')">Bloquear</button></div></div>'
+    socialDetail.innerHTML = '<div class="social-profile-detail"><div class="social-profile-hero">' + socialAvatar(item, name, 'large') + '<div><span>' + escapeHtml(socialLocale('Perfil de Minecraft', 'Minecraft profile')) + '</span><h3>' + escapeHtml(name) + '</h3><p>' + escapeHtml(item.activity || socialLocale('Sin actividad pública', 'No public activity')) + '</p></div></div><div class="social-profile-actions"><button class="btn-secondary primary" onclick="openSocialConversation(\'' + escapeHtml(selectedSocialTarget) + '\')">' + escapeHtml(socialLocale('Mensaje', 'Message')) + '</button><button class="btn-secondary" onclick="runSocialAction(\'user.block\', \'' + escapeHtml(selectedSocialTarget) + '\')">' + escapeHtml(socialLocale('Bloquear', 'Block')) + '</button></div></div>'
 }
 
 function renderSocialState(data = socialState) {
@@ -2703,38 +2801,46 @@ function renderSocialState(data = socialState) {
         socialNavCount.hidden = notices + incoming === 0
     }
     if (socialStatus) {
-        socialStatus.dataset.state = socialState.available ? 'online' : 'prepared'
-        socialStatus.innerHTML = socialState.available
-            ? '<i></i><span><b>Social conectado</b><small>Presencia y amigos sincronizados</small></span>'
-            : '<i></i><span><b>Social sin conexión</b><small>' + escapeHtml(socialState.reason === 'minecraft_required' ? 'Vincula una cuenta Microsoft verificada' : (socialState.message || 'No se pudo conectar con Convex')) + '</small></span>'
+        const unavailable = socialUnavailablePresentation()
+        socialStatus.dataset.state = socialState.available ? 'online' : (socialState.loading ? 'loading' : 'prepared')
+        socialStatus.innerHTML = socialState.loading
+            ? '<i></i><span><b>' + escapeHtml(currentLanguage === 'en' ? 'Connecting Social' : 'Conectando Social') + '</b><small>' + escapeHtml(currentLanguage === 'en' ? 'Checking your secure session...' : 'Comprobando tu sesión segura...') + '</small></span>'
+            : socialState.available
+                ? '<i></i><span><b>' + escapeHtml(currentLanguage === 'en' ? 'Social connected' : 'Social conectado') + '</b><small>' + escapeHtml(currentLanguage === 'en' ? 'Presence and friends synchronized' : 'Presencia y amigos sincronizados') + '</small></span>'
+                : '<i></i><span><b>' + escapeHtml(unavailable.title) + '</b><small>' + escapeHtml(currentLanguage === 'en' ? unavailable.copy : (socialState.message || unavailable.copy)) + '</small></span>'
+    }
+    if (socialRefreshButton) {
+        socialRefreshButton.disabled = socialState.loading === true
+        socialRefreshButton.classList.toggle('is-loading', socialState.loading === true)
     }
     if (socialPresenceSelect) {
         socialPresenceSelect.value = ['online', 'away', 'busy', 'offline'].includes(socialState.presence) ? socialState.presence : 'offline'
         socialPresenceSelect.disabled = !socialState.capabilities?.presence
-        socialPresenceSelect.title = socialPresenceSelect.disabled ? 'La presencia se habilitará al conectar el backend social.' : ''
+        socialPresenceSelect.title = socialPresenceSelect.disabled ? socialLocale('La presencia se habilitará al conectar el servicio social.', 'Presence will be enabled when the social service is connected.') : ''
     }
+    if (socialSearchInput) socialSearchInput.disabled = socialState.loading === true || socialState.capabilities?.search !== true
     document.querySelectorAll('[data-social-view]').forEach((button) => button.classList.toggle('active', button.dataset.socialView === activeSocialView))
     if (!socialList) return
     let content = ''
     if (activeSocialView === 'friends') {
         const items = socialState.friends || []
-        content = items.length ? items.map((item) => socialUserRow(item, '<button title="Mensaje" onclick="openSocialConversation(\'' + socialItemId(item) + '\')">↗</button>')).join('') : socialEmpty('Aún no hay amigos', socialState.available ? 'Busca perfiles de Minecraft y envía tu primera solicitud.' : 'Conecta una cuenta de Minecraft para sincronizar tus amigos.')
+        content = items.length ? items.map((item) => socialUserRow(item, '<button title="' + escapeHtml(socialLocale('Mensaje', 'Message')) + '" onclick="openSocialConversation(\'' + socialItemId(item) + '\')">↗</button>')).join('') : socialEmpty(socialLocale('Aún no hay amigos', 'No friends yet'), socialState.available ? socialLocale('Busca perfiles de Minecraft y envía tu primera solicitud.', 'Find Minecraft profiles and send your first request.') : socialLocale('Conecta una cuenta de Minecraft para sincronizar tus amigos.', 'Connect a Minecraft account to sync your friends.'))
     } else if (activeSocialView === 'requests') {
-        const incomingItems = (socialState.incomingRequests || []).map((item) => socialUserRow(item, '<button title="Aceptar" onclick="runSocialAction(\'request.accept\', \'' + socialItemId(item) + '\')">✓</button><button title="Rechazar" onclick="runSocialAction(\'request.reject\', \'' + socialItemId(item) + '\')">×</button>'))
-        const outgoingItems = (socialState.outgoingRequests || []).map((item) => socialUserRow(item, '<button title="Cancelar" onclick="runSocialAction(\'request.cancel\', \'' + socialItemId(item) + '\')">×</button>'))
-        content = [...incomingItems, ...outgoingItems].join('') || socialEmpty('Sin solicitudes pendientes', 'Las solicitudes recibidas y enviadas aparecerán aquí.')
+        const incomingItems = (socialState.incomingRequests || []).map((item) => socialUserRow(item, '<button title="' + escapeHtml(socialLocale('Aceptar', 'Accept')) + '" onclick="runSocialAction(\'request.accept\', \'' + socialItemId(item) + '\')">✓</button><button title="' + escapeHtml(socialLocale('Rechazar', 'Reject')) + '" onclick="runSocialAction(\'request.reject\', \'' + socialItemId(item) + '\')">×</button>'))
+        const outgoingItems = (socialState.outgoingRequests || []).map((item) => socialUserRow(item, '<button title="' + escapeHtml(socialLocale('Cancelar', 'Cancel')) + '" onclick="runSocialAction(\'request.cancel\', \'' + socialItemId(item) + '\')">×</button>'))
+        content = [...incomingItems, ...outgoingItems].join('') || socialEmpty(socialLocale('Sin solicitudes pendientes', 'No pending requests'), socialLocale('Las solicitudes recibidas y enviadas aparecerán aquí.', 'Incoming and outgoing requests will appear here.'))
     } else if (activeSocialView === 'search') {
         const items = socialState.searchResults || []
-        content = items.length ? items.map((item) => socialUserRow(item, '<button title="Enviar solicitud" onclick="runSocialAction(\'request.send\', \'' + socialItemId(item) + '\')">＋</button>')).join('') : socialEmpty('Busca por nombre de Minecraft', 'Escribe al menos 3 caracteres para encontrar perfiles verificados.')
+        content = items.length ? items.map((item) => socialUserRow(item, '<button title="' + escapeHtml(socialLocale('Enviar solicitud', 'Send request')) + '" onclick="runSocialAction(\'request.send\', \'' + socialItemId(item) + '\')">＋</button>')).join('') : socialEmpty(socialLocale('Busca por nombre de Minecraft', 'Search by Minecraft name'), socialLocale('Escribe al menos 3 caracteres para encontrar perfiles verificados.', 'Enter at least 3 characters to find verified profiles.'))
     } else if (activeSocialView === 'blocked') {
         const items = socialState.blockedUsers || []
-        content = items.length ? items.map((item) => socialUserRow(item, '<button title="Desbloquear" onclick="runSocialAction(\'user.unblock\', \'' + socialItemId(item) + '\')">↺</button>')).join('') : socialEmpty('No hay usuarios bloqueados', 'Los perfiles bloqueados se administrarán desde este apartado.')
+        content = items.length ? items.map((item) => socialUserRow(item, '<button title="' + escapeHtml(socialLocale('Desbloquear', 'Unblock')) + '" onclick="runSocialAction(\'user.unblock\', \'' + socialItemId(item) + '\')">↺</button>')).join('') : socialEmpty(socialLocale('No hay usuarios bloqueados', 'No blocked users'), socialLocale('Los perfiles bloqueados se administrarán desde este apartado.', 'Blocked profiles are managed here.'))
     } else if (activeSocialView === 'activity') {
         const items = socialState.notifications || []
-        content = items.length ? items.map((item) => '<article class="social-activity-row"><i>•</i><div><strong>' + escapeHtml(item.title || item.type || 'Actividad social') + '</strong><span>' + escapeHtml(item.message || item.body || '') + '</span><small>' + escapeHtml(item.created_at || '') + '</small></div></article>').join('') : socialEmpty('Sin actividad reciente', 'Las solicitudes, mensajes y novedades sociales aparecerán aquí.')
+        content = items.length ? items.map((item) => '<article class="social-activity-row"><i>•</i><div><strong>' + escapeHtml(item.title || item.type || socialLocale('Actividad social', 'Social activity')) + '</strong><span>' + escapeHtml(item.message || item.body || '') + '</span><small>' + escapeHtml(item.created_at || '') + '</small></div></article>').join('') : socialEmpty(socialLocale('Sin actividad reciente', 'No recent activity'), socialLocale('Las solicitudes, mensajes y novedades sociales aparecerán aquí.', 'Requests, messages, and social updates will appear here.'))
     } else {
         const items = socialState.conversations || []
-        content = items.length ? items.map((item) => '<article class="social-user-row">' + socialAvatar(item.peer || item, socialProfileName(item)) + '<button class="social-user-main" onclick="openExistingSocialConversation(\'' + escapeHtml(item.id || '') + '\')"><strong>' + escapeHtml(socialProfileName(item)) + '</strong><small>' + escapeHtml(item.lastMessage?.content || 'Sin mensajes') + '</small></button><div class="social-row-actions"><button title="Abrir chat" onclick="openExistingSocialConversation(\'' + escapeHtml(item.id || '') + '\')">↗</button></div></article>').join('') : socialEmpty('Sin conversaciones', 'El chat privado está disponible únicamente entre amigos.')
+        content = items.length ? items.map((item) => '<article class="social-user-row">' + socialAvatar(item.peer || item, socialProfileName(item)) + '<button class="social-user-main" onclick="openExistingSocialConversation(\'' + escapeHtml(item.id || '') + '\')"><strong>' + escapeHtml(socialProfileName(item)) + '</strong><small>' + escapeHtml(item.lastMessage?.content || socialLocale('Sin mensajes', 'No messages')) + '</small></button><div class="social-row-actions"><button title="' + escapeHtml(socialLocale('Abrir chat', 'Open chat')) + '" onclick="openExistingSocialConversation(\'' + escapeHtml(item.id || '') + '\')">↗</button></div></article>').join('') : socialEmpty(socialLocale('Sin conversaciones', 'No conversations'), socialLocale('El chat privado está disponible únicamente entre amigos.', 'Private chat is available only between friends.'))
     }
     socialList.innerHTML = content
     renderSocialDetail()
@@ -2754,15 +2860,42 @@ window.selectSocialUser = function(userId) {
 }
 
 window.runSocialAction = function(type, targetId = '', extra = {}) {
+    const capability = socialCapabilityForAction(type)
+    if (!socialState.available || (capability && socialState.capabilities?.[capability] !== true)) {
+        const unavailable = socialUnavailablePresentation()
+        showToast(unavailable.copy, 'info')
+        return ''
+    }
+    if (socialActionPending) {
+        showToast(currentLanguage === 'en' ? 'Wait for the current social action to finish.' : 'Espera a que termine la acción social actual.', 'info')
+        return ''
+    }
     const requestId = 'social-' + Date.now() + '-' + (++socialRequestSequence)
+    socialActionPending = true
+    socialHub?.classList.add('is-busy')
+    socialHub?.setAttribute('aria-busy', 'true')
     ipcRenderer.send('social-action', { type, targetId, requestId, ...extra })
     return requestId
+}
+
+window.refreshSocialState = function(showFeedback = false) {
+    if (socialState.loading) return
+    socialState = { ...socialState, loading: true }
+    renderSocialState(socialState)
+    ipcRenderer.send('request-social-state')
+    clearTimeout(socialRefreshTimer)
+    socialRefreshTimer = setTimeout(() => {
+        if (!socialState.loading) return
+        socialState = { ...socialState, loading: false, available: false, reason: 'backend_unavailable', message: currentLanguage === 'en' ? 'The social service took too long to respond.' : 'El servicio social tardó demasiado en responder.' }
+        renderSocialState(socialState)
+    }, 25000)
+    if (showFeedback) showToast(currentLanguage === 'en' ? 'Checking Social...' : 'Comprobando Social...', 'info')
 }
 
 window.searchSocialUsers = function(event) {
     event?.preventDefault()
     const query = String(socialSearchInput?.value || '').trim()
-    if (query.length < 3) return showToast('Escribe al menos 3 caracteres para buscar.', 'info')
+    if (query.length < 3) return showToast(socialLocale('Escribe al menos 3 caracteres para buscar.', 'Enter at least 3 characters to search.'), 'info')
     window.runSocialAction('users.search', '', { query })
 }
 
@@ -2780,7 +2913,7 @@ window.openSocialConversation = function(userId) {
 
 window.openExistingSocialConversation = function(conversationId) {
     const cached = (socialState.conversations || []).find((item) => String(item.id) === String(conversationId))
-    if (!cached?.peer?.id) return showToast('No se pudo identificar al participante.', 'error')
+    if (!cached?.peer?.id) return showToast(socialLocale('No se pudo identificar al participante.', 'The participant could not be identified.'), 'error')
     window.openSocialConversation(cached.peer.id)
 }
 
@@ -2790,7 +2923,7 @@ window.sendSocialMessage = function(event) {
     const message = String(input?.value || '').trim()
     if (!message) return
     const conversationId = socialState.activeConversation?.conversationId
-    if (!conversationId) return showToast('Selecciona una conversación válida.', 'info')
+    if (!conversationId) return showToast(socialLocale('Selecciona una conversación válida.', 'Select a valid conversation.'), 'info')
     window.runSocialAction('message.send', conversationId, { message })
 }
 
@@ -2973,8 +3106,14 @@ ipcRenderer.on('launcher-update-available', (event, update) => {
 })
 ipcRenderer.on('diagnostic-report', (event, data = {}) => { renderDiagnosticReport(data) })
 ipcRenderer.on('backend-readiness', (event, data = {}) => { renderBackendReadiness(data) })
-ipcRenderer.on('social-state', (event, data = {}) => { renderSocialState(data) })
+ipcRenderer.on('social-state', (event, data = {}) => {
+    clearTimeout(socialRefreshTimer)
+    renderSocialState({ ...data, loading: false })
+})
 ipcRenderer.on('social-action-result', (event, data = {}) => {
+    socialActionPending = false
+    socialHub?.classList.remove('is-busy')
+    socialHub?.removeAttribute('aria-busy')
     if (data.ok) {
         const result = data.result || data
         if (result.action === 'conversation.open' && result.conversationId) {
@@ -2990,10 +3129,10 @@ ipcRenderer.on('social-action-result', (event, data = {}) => {
             socialState.searchResults = result.users
             renderSocialState(socialState)
         }
-        showToast(data.message || 'Acción social completada.', 'success')
-        ipcRenderer.send('request-social-state')
+        showToast(data.message || (currentLanguage === 'en' ? 'Social action completed.' : 'Acción social completada.'), 'success')
+        window.refreshSocialState()
     } else {
-        showToast(data.message || 'La acción social todavía no está disponible.', data.code === 'invalid_request' ? 'error' : 'info')
+        showToast(data.message || (currentLanguage === 'en' ? 'This social action is not available yet.' : 'La acción social todavía no está disponible.'), data.code === 'invalid_request' ? 'error' : 'info')
     }
 })
 ipcRenderer.on('minecraft-defaults-saved', (event, data = {}) => {
@@ -3212,7 +3351,7 @@ ipcRenderer.on('content-news', (event, items = []) => {
 })
 ipcRenderer.on('content-status', (event, status = {}) => {
     lastContentStatus = status || {}
-    const sourceLabels = { remote: 'remota central', 'legacy-remote': 'remota de compatibilidad', cache: 'cache verificada', packaged: 'incluida en el launcher', 'legacy-local': 'local de emergencia' }
+    const sourceLabels = { 'github-raw': 'GitHub Raw', 'github-cache': 'caché verificada de GitHub', local: 'instalaciones locales' }
     logHistory.push(`Contenido: ${status.projects || 0} proyectos y ${status.news || 0} noticias desde fuente ${sourceLabels[status.source] || status.source || 'desconocida'}.`)
     renderLogHistory()
     renderServiceStatus()
@@ -3385,10 +3524,10 @@ ipcRenderer.send('get-launcher-version')
 ipcRenderer.send('get-system-info')
 ipcRenderer.send('request-diagnostic-report') // request-diagnostic-report-initial
 ipcRenderer.send('request-backend-readiness')
-ipcRenderer.send('request-social-state')
+window.refreshSocialState()
 
 setInterval(() => {
-    if (socialState.available && document.visibilityState === 'visible') ipcRenderer.send('request-social-state')
+    if (socialState.available && !socialState.loading && document.visibilityState === 'visible') window.refreshSocialState()
 }, 20000)
 
 document.getElementById('code-input')?.addEventListener('keydown', (event) => {

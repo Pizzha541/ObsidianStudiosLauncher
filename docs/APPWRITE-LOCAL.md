@@ -1,4 +1,6 @@
-# Appwrite local: esquema y Functions
+# ARCHIVADO — Appwrite local: esquema y Functions
+
+> Documento histórico. Appwrite fue retirado del runtime del Launcher. Consulta `GITHUB-FADEHOST.md` para la arquitectura vigente.
 
 Este paquete mantiene el esquema y las Functions como código. Las 20 tablas y ambas Functions existen en Appwrite. El Launcher consume `obsidian-api` mediante ejecuciones autenticadas y no contiene claves privilegiadas; `obsidian-jobs` permanece inerte.
 

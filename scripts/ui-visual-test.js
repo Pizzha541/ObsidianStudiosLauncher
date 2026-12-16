@@ -21,7 +21,7 @@ ipcMain.handle('copy-text', (event, payload = {}) => {
     clipboard.writeText(text)
     return { ok: clipboard.readText() === text, characters: text.length }
 })
-ipcMain.handle('refresh-catalog-now', () => ({ ok: true, source: 'convex', projects: content.projects.length, news: content.news.length, refreshedAt: new Date().toISOString() }))
+ipcMain.handle('refresh-catalog-now', () => ({ ok: true, source: 'github-raw', projects: content.projects.length, news: content.news.length, refreshedAt: new Date().toISOString() }))
 
 app.whenReady().then(async () => {
     const previousClipboard = clipboard.readText()
@@ -84,14 +84,14 @@ app.whenReady().then(async () => {
         enabled: true,
         connection: 'verified',
         title: 'Servicios conectados',
-        description: 'Convex respondió correctamente y cumple el contrato del Launcher.',
+        description: 'GitHub Raw entrega el contenido público y OBSIDIAN BOT respondió correctamente.',
         checked_at: new Date().toISOString(),
         rows: [
-            { key: 'Conexión Convex', value: 'HTTP Actions disponibles y verificadas', state: 'ok' },
+            { key: 'Contenido público', value: 'GitHub Raw configurado', state: 'ok' },
+            { key: 'Fuente activa', value: 'GitHub Raw', state: 'ok' },
+            { key: 'API de OBSIDIAN BOT', value: 'FadeHost disponible y verificado', state: 'ok' },
             { key: 'Entorno', value: 'Desarrollo', state: 'ok' },
-            { key: 'Catálogo y noticias', value: 'Consumidos desde HTTP Actions configuradas', state: 'ok' },
-            { key: 'Identidad', value: 'Sesión Obsidian derivada de Minecraft verificado', state: 'ok' },
-            { key: 'Acceso privado', value: 'Autorización validada únicamente en backend', state: 'ok' }
+            { key: 'Acceso privado y Social', value: 'Autorizados únicamente por OBSIDIAN BOT', state: 'ok' }
         ]
     })
     win.webContents.send('social-state', {
@@ -141,7 +141,7 @@ app.whenReady().then(async () => {
             loadingCleared: button?.classList.contains('is-loading') === false
         };
     })()`)
-    if (!catalogRefresh.ok || catalogRefresh.source !== 'convex' || !catalogRefresh.enabledAgain || !catalogRefresh.loadingCleared) {
+    if (!catalogRefresh.ok || catalogRefresh.source !== 'github-raw' || !catalogRefresh.enabledAgain || !catalogRefresh.loadingCleared) {
         throw new Error(`Fallo del refresco manual del catálogo: ${JSON.stringify(catalogRefresh)}`)
     }
     const privateProject = projects.find((project) => project.requires_code)
@@ -278,6 +278,27 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 250))
     const socialImage = await win.webContents.capturePage()
     fs.writeFileSync(socialScreenshotPath, socialImage.toPNG())
+    win.webContents.send('social-state', {
+        available: false,
+        reason: 'social_not_implemented',
+        message: 'El almacenamiento social todavía no está desplegado.',
+        profile: { minecraftName: 'Martin', minecraftUuid: '0123456789abcdef0123456789abcdef', verified: true },
+        presence: 'offline', friends: [], incomingRequests: [], outgoingRequests: [], blockedUsers: [], notifications: [], conversations: [],
+        capabilities: { search: false, requests: false, presence: false, blocks: false, chat: false }
+    })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const unavailableSocial = await win.webContents.executeJavaScript(`(() => {
+        window.setSocialView('friends');
+        const spanish = document.getElementById('social-detail')?.textContent || '';
+        window.setLanguage('en');
+        const english = document.getElementById('social-detail')?.textContent || '';
+        const searchDisabled = document.getElementById('social-search-input')?.disabled === true;
+        window.setLanguage('es');
+        return { spanish, english, searchDisabled, state: document.getElementById('social-status')?.dataset.state };
+    })()`)
+    if (!unavailableSocial.spanish.includes('Social está en preparación') || !unavailableSocial.english.includes('Social is being prepared') || !unavailableSocial.searchDisabled || unavailableSocial.state !== 'prepared') {
+        throw new Error(`Fallo del estado Social no disponible: ${JSON.stringify(unavailableSocial)}`)
+    }
     win.webContents.send('all-servers-info', [...projects, {
         id: 'retired-pack', name: 'Instancia retirada', description: 'Conservada desde el manifiesto local.',
         minecraft_version: '1.21.1', loader: 'neoforge', loader_version: '21.1.1', project_version: '1.0.0',

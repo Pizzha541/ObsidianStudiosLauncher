@@ -16,7 +16,7 @@ Launcher de escritorio de Obsidian Studios para instalar, administrar y ejecutar
 - Sesiones protegidas mediante el almacenamiento seguro de Windows.
 - Filtros por acceso/estado, orden del catalogo, diagnostico y logs persistentes.
 - Informe de soporte compacto en Markdown para Discord, copiado mediante el portapapeles nativo y redactado para no incluir secretos.
-- Backend social preparado para Convex con identidad Minecraft verificada y sesión Obsidian de corta duración.
+- Contenido público desde GitHub Raw y API privada preparada para OBSIDIAN BOT en FadeHost.
 - Recuperación de instalaciones retiradas del catálogo, bloqueadas para cualquier acción salvo eliminar; el propietario autorizado dispone de un desbloqueo local temporal.
 
 ## Requisitos de desarrollo
@@ -32,7 +32,7 @@ npm install
 npm run check
 npm run test:smoke
 npm run test:manifest
-npm run test:convex
+npm run test:backend
 npm run test:social
 npm run audit:prod
 npm start
@@ -48,7 +48,7 @@ El instalador, `latest.yml` y el blockmap se generan en `dist/`. El script fuerz
 
 ## Configuracion
 
-El Launcher consume catálogo, noticias, acceso y Social desde las HTTP Actions declaradas en `data/backend.json`. El deployment de desarrollo vive en `data/backend.development.json` y se excluye del instalador. Producción permanece desactivada hasta configurar un deployment Convex distinto. Las actualizaciones del programa y los modpacks continúan distribuyéndose mediante GitHub Releases.
+El Launcher consume catálogo y noticias desde GitHub Raw. GitHub Releases aloja instaladores, modpacks, manifiestos y archivos grandes. OBSIDIAN BOT está publicado en `https://obsidian-bot.fadehost.app`; su ruta `/health` fue validada y la integración privada está habilitada con denegación segura para cualquier endpoint todavía no implementado.
 
 No incluyas contrasenas, tokens ni claves privadas en el repositorio. Los campos de acceso sensibles deben administrarse fuera del codigo publicado.
 
@@ -58,13 +58,13 @@ No incluyas contrasenas, tokens ni claves privadas en el repositorio. Los campos
 - `preload.js`: puente IPC limitado entre la interfaz aislada y el proceso principal.
 - `src/`: interfaz, estilos y logica del proceso de renderizado.
 - `src/assets/`: recursos que usa la interfaz.
-- `data/backend.json`: rutas públicas del deployment Convex de producción, sin secretos.
+- `data/backend.json`: URL pública de GitHub Raw y contrato configurable de FadeHost, sin secretos.
 - `build/installer.nsh`: personalizacion del instalador de Windows.
 - `docs/`: auditoria y procedimiento de preparacion/publicacion de la 1.0.9.
 
 ## Versión estable 1.1.01
 
-La versión pública actual se muestra como 1.1.03 y usa internamente SemVer `1.1.3`. El apartado Obsidian Control fue retirado del Launcher y se mantiene como proyecto externo. La migración del cliente a Convex, su contrato y los pasos pendientes están documentados en `docs/CONVEX_MIGRATION.md`, `docs/CONVEX_API_CONTRACT.md` y `docs/CONVEX_SETUP.md`. El Launcher usa el nuevo Discord Application ID sin incluir el Bot Token ni otros secretos privilegiados.
+La versión pública actual se muestra como 1.1.04 y usa internamente SemVer `1.1.4`. Appwrite y Convex no forman parte del runtime. La arquitectura vigente está documentada en `docs/GITHUB-FADEHOST.md`. El Launcher usa Discord Application ID `1381170351630848070` sin incluir Bot Token, GitHub Token, Client Secret ni credenciales permanentes.
 
 ## Créditos visuales
 

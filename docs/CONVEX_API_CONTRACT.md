@@ -1,4 +1,6 @@
-# Contrato HTTP de Convex para Obsidian Studios Launcher
+# ARCHIVADO — Contrato Convex descartado
+
+> Documento histórico. Convex fue retirado del runtime. Consulta `GITHUB-FADEHOST.md` para el contrato vigente.
 
 Este documento es el límite entre el Launcher (este repositorio) y **Obsidian Control** (proyecto externo que administra Convex). El Launcher solo consume HTTP Actions. No contiene funciones de administración, credenciales de servidor ni acceso directo a tablas.
 

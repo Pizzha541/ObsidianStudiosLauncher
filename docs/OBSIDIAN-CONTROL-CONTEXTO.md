@@ -1,4 +1,6 @@
-# Contexto de Obsidian Control
+# ARCHIVADO — Contexto de Obsidian Control
+
+> Documento histórico del intento de administración anterior. No describe el runtime vigente; consulta `GITHUB-FADEHOST.md`.
 
 ## Decisión actual
 

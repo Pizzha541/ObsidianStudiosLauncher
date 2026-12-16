@@ -1,4 +1,6 @@
-# Seguridad de las Functions de Appwrite
+# ARCHIVADO — Seguridad de las Functions de Appwrite
+
+> Documento histórico. Appwrite fue retirado del runtime del Launcher. Consulta `GITHUB-FADEHOST.md` para la arquitectura vigente.
 
 Esta guía define el contrato de mínimo privilegio para `obsidian-api` y `obsidian-jobs`. El contrato ejecutable está en `appwrite/security-policy.json`. No contiene valores secretos y no modifica recursos remotos.
 

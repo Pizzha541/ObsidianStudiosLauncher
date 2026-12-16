@@ -1,4 +1,6 @@
-# Migración del Launcher a Convex
+# ARCHIVADO — Migración descartada del Launcher a Convex
+
+> Documento histórico. Convex fue retirado del runtime. Consulta `GITHUB-FADEHOST.md` para la arquitectura vigente.
 
 ## Estado local
 

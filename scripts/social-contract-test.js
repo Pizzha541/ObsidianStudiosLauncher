@@ -1,5 +1,5 @@
 const assert = require('assert')
-const { SOCIAL_ACTIONS, createUnavailableSocialState, normalizeSocialAction } = require('../src/main/social-contract')
+const { SOCIAL_ACTIONS, createUnavailableSocialState, normalizeSocialAction, socialCapabilityForAction } = require('../src/main/social-contract')
 
 assert(SOCIAL_ACTIONS.has('request.send'))
 assert(SOCIAL_ACTIONS.has('request.accept'))
@@ -32,5 +32,15 @@ const prepared = createUnavailableSocialState({
 assert.strictEqual(prepared.reason, 'backend_disabled')
 assert.strictEqual(prepared.profile.verified, true)
 assert.strictEqual(prepared.profile.minecraftUuid.length, 32)
+
+const waiting = createUnavailableSocialState({
+    backendEnabled: true,
+    profile: { minecraftName: 'Martin', minecraftUuid: '0123456789abcdef0123456789abcdef', verified: true }
+})
+assert.strictEqual(waiting.reason, 'social_unavailable')
+assert.strictEqual(socialCapabilityForAction('users.search'), 'search')
+assert.strictEqual(socialCapabilityForAction('request.accept'), 'requests')
+assert.strictEqual(socialCapabilityForAction('presence.update'), 'presence')
+assert.strictEqual(socialCapabilityForAction('message.send'), 'chat')
 
 console.log(`Social contract OK: ${SOCIAL_ACTIONS.size} acciones y estados de indisponibilidad validados.`)
