@@ -4,7 +4,7 @@
     "message": "",
     "title": "Obsidian Studios"
   },
-  "generated_at": "2026-12-16T23:20:29.741322300+00:00",
+  "generated_at": "2026-12-16T23:20:33.800274700+00:00",
   "news": [
     {
       "action": {
@@ -43,31 +43,6 @@
       "version": ""
     }
   ],
-  "projects": [
-    {
-      "access": {
-        "guild_id": "1515139525624725616",
-        "role_id": "1515139525624725618",
-        "type": "discord_role"
-      },
-      "changelog": [
-        "Mejoras de estabilidad"
-      ],
-      "description": "Minecraft con Create y otros mods.",
-      "file": {
-        "sha256": "5fa12fb1dd8818547a63d9551e3b501f7b8ea0f2741a5f69db0bb84fdc2c6e4c",
-        "size": 21829940,
-        "type": "mrpack",
-        "url": "https://github.com/Pizzha541/testmodpack/releases/download/nuevi/AERO.THE.BIG.CRAFT.1.0.0.mrpack"
-      },
-      "id": "arbc",
-      "image": "https://files.catbox.moe/lpho3w.png",
-      "loader": "neoforge",
-      "loader_version": "21.1.232",
-      "minecraft_version": "1.21.1",
-      "name": "AERO THE BIG CRAFT",
-      "project_version": "1.0.0"
-    }
-  ],
+  "projects": [],
   "schema_version": 1
 }
