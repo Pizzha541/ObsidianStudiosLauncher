@@ -4,7 +4,7 @@
     "message": "",
     "title": "Obsidian Studios"
   },
-  "generated_at": "2026-12-17T01:48:08.201438800+00:00",
+  "generated_at": "2026-12-17T01:48:32.326106300+00:00",
   "news": [
     {
       "action": null,
@@ -41,7 +41,7 @@
         "url": "https://github.com/Pizzha541/testmodpack/releases/download/untagged-838dbd9293b4fadcf811/hardcore.leif.y.sebastian.1.0.0.mrpack"
       },
       "id": "hardcore-leif-y-sebastian",
-      "image": "https://p.novaskin.me/4959195412824064.png?class=thumbnail",
+      "image": "",
       "loader": "fabric",
       "loader_version": "0.20.1",
       "minecraft_version": "26.3",
