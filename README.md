@@ -62,9 +62,9 @@ No incluyas contrasenas, tokens ni claves privadas en el repositorio. Los campos
 - `build/installer.nsh`: personalizacion del instalador de Windows.
 - `docs/`: auditoria y procedimiento de preparacion/publicacion de la 1.0.9.
 
-## Versión estable 1.1.01
+## Versión estable
 
-La versión pública actual se muestra como 1.1.04 y usa internamente SemVer `1.1.4`. Appwrite y Convex no forman parte del runtime. La arquitectura vigente está documentada en `docs/GITHUB-FADEHOST.md`. El Launcher usa Discord Application ID `1381170351630848070` sin incluir Bot Token, GitHub Token, Client Secret ni credenciales permanentes.
+La versión pública actual se muestra como 1.1.05 y usa internamente SemVer `1.1.5`. Appwrite y Convex no forman parte del runtime. La arquitectura vigente está documentada en `docs/GITHUB-FADEHOST.md`. El Launcher usa Discord Application ID `1381170351630848070` sin incluir Bot Token, GitHub Token, Client Secret ni credenciales permanentes.
 
 ## Créditos visuales
 

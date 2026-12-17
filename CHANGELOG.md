@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.05 (internamente 1.1.5) - 2026-12-17
+
+- Noticias con imágenes visibles desde las tarjetas, incluyendo la imagen del modpack relacionado cuando corresponde.
+- Contenido completo de noticias con Markdown seguro y enlaces HTTPS protegidos.
+- Nuevo ajuste persistente para controlar el desenfoque de las imágenes de Noticias.
+- Social queda identificado claramente como función en desarrollo, sin mostrar capacidades que todavía no funcionan.
+- Nuevos textos y estados disponibles en español e inglés.
+
 ## 1.1.04 (internamente 1.1.4) - 2026-12-16
 
 - Catálogo y noticias servidos desde GitHub Raw con validación, caché atómica y respaldo de instalaciones locales.

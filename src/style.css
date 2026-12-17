@@ -4061,3 +4061,46 @@ body { background: var(--ux-bg); font-family: Inter, "Segoe UI Variable", "Segoe
     #view-home .card-description { -webkit-line-clamp: 1; }
     #view-home .launch-actions .btn { flex: 1 1 120px !important; }
 }
+
+/* News media, safe Markdown and Social WIP */
+:root { --news-image-blur: 0px; }
+.news-featured { isolation: isolate; overflow: hidden; }
+.news-featured-media, .news-featured-shade { inset: 0; pointer-events: none; position: absolute; }
+.news-featured-media { background: linear-gradient(135deg, #231632, #0f0d14); z-index: 0; }
+.news-featured-image { height: 100%; object-fit: cover; transform: scale(1.035); width: 100%; }
+.news-featured-shade { background: linear-gradient(180deg, rgba(8,7,11,.12), rgba(8,7,11,.58) 48%, rgba(8,7,11,.96)); z-index: 1; }
+.news-featured-copy { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; position: relative; z-index: 2; }
+.news-featured-image, .news-item-image, .announcement-image { filter: blur(var(--news-image-blur)) saturate(1.05); transition: filter .18s ease; }
+.news-image-placeholder { align-items: center; background: linear-gradient(135deg, rgba(152,88,255,.18), rgba(67,217,202,.07)); color: #b983ff; display: flex; font-size: 22px; height: 100%; justify-content: center; width: 100%; }
+.news-item { grid-template-columns: 138px minmax(0, 1fr) !important; overflow: hidden; padding: 0 !important; }
+.news-item-thumb { background: #0d0b12; display: block; min-height: 132px; overflow: hidden; position: relative; }
+.news-item-image { height: 100%; inset: 0; object-fit: cover; position: absolute; transform: scale(1.04); width: 100%; }
+.news-item-copy { align-content: center; display: grid; min-width: 0; padding: 16px 18px 16px 0; }
+.news-item-date { color: #b9a0e7; font-size: 9px; font-weight: 800; margin-bottom: 7px; }
+.news-item-copy p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.news-blur-value { align-items: baseline; color: #b882ff; display: flex; gap: 4px; }
+.news-blur-value strong { font-size: 30px; }
+.news-blur-value span { color: var(--obs-muted); font-size: 10px; font-weight: 800; }
+.news-blur-control { display: grid; gap: 8px; margin-top: 22px; }
+.news-blur-control input { accent-color: var(--obs-purple); width: 100%; }
+.news-blur-control > span { color: var(--obs-muted); display: flex; font-size: 9px; justify-content: space-between; }
+.announcement-body { color: #c4bdcc; font-size: 13px; line-height: 1.65; margin-top: 16px; user-select: text; white-space: normal !important; }
+.announcement-body h2, .announcement-body h3, .announcement-body h4 { color: #f3edf8; line-height: 1.22; margin: 20px 0 9px; }
+.announcement-body h2 { font-size: 22px; }
+.announcement-body h3 { font-size: 18px; }
+.announcement-body h4 { font-size: 15px; }
+.announcement-body p { color: #c4bdcc !important; margin: 9px 0 !important; }
+.announcement-body ul, .announcement-body ol { color: #d4cedb; display: grid; gap: 6px; margin: 10px 0; padding-left: 24px; }
+.announcement-body blockquote { background: rgba(152,88,255,.08); border-left: 3px solid var(--obs-purple); color: #d9c8ee; margin: 12px 0; padding: 10px 13px; }
+.announcement-body code { background: rgba(255,255,255,.07); border-radius: 4px; font-family: Consolas, monospace; padding: 2px 5px; }
+.announcement-body a { color: #bc8aff; text-decoration: underline; }
+.announcement-body hr { border: 0; border-top: 1px solid var(--obs-line); margin: 18px 0; }
+.social-wip-banner { align-items: center; background: rgba(255,189,98,.07); border: 1px solid rgba(255,189,98,.24); border-radius: 9px; color: #c8bda9; display: flex; flex: 0 0 auto; gap: 12px; margin-bottom: 10px; padding: 10px 13px; }
+.social-wip-banner strong { color: #ffd083; font-size: 10px; text-transform: uppercase; }
+.social-wip-banner span { font-size: 10px; }
+#view-social .social-hub-card { opacity: .78; }
+@media (max-width: 760px) {
+    .news-item { grid-template-columns: 100px minmax(0, 1fr) !important; }
+    .news-item-thumb { min-height: 118px; }
+    .social-wip-banner { align-items: flex-start; flex-direction: column; gap: 4px; }
+}

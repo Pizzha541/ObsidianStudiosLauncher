@@ -97,6 +97,8 @@ const announcementBody = document.getElementById('announcement-body')
 const announcementAction = document.getElementById('announcement-action')
 const newsLayout = document.getElementById('news-layout')
 const newsFeed = document.getElementById('news-feed')
+const newsBlurSlider = document.getElementById('news-blur-slider')
+const newsBlurValue = document.getElementById('news-blur-value')
 const accessHelp = document.getElementById('access-help')
 const accessCodeBox = document.getElementById('access-code-box')
 const accessRoleButton = document.getElementById('access-role-button')
@@ -179,6 +181,8 @@ const lobbyReadyButton = document.getElementById('lobby-ready-button')
 const localDropZone = document.getElementById('local-drop-zone')
 const lobbyInstanceStrip = document.getElementById('lobby-instance-strip')
 let activeAnnouncement = null
+const SOCIAL_WIP = true
+let newsImageBlur = Math.max(0, Math.min(16, Number(localStorage.getItem('obsidian.newsImageBlur')) || 0))
 let currentTrailerUrl = ''
 let activeLauncherUpdate = null
 let logSearchTerm = ''
@@ -332,6 +336,13 @@ const translations = {
         'social.checkingSession': 'Comprobando tu sesión segura.',
         'social.panel': 'Panel social',
         'social.selectPerson': 'Selecciona una persona o conversación.',
+        'social.wipTitle': 'Social — En desarrollo',
+        'social.wipCopy': 'Esta función todavía no está disponible. Amigos, presencia y chat no funcionan en esta versión.',
+        'news.settingsKicker': 'Noticias',
+        'news.blurTitle': 'Desenfoque de imágenes',
+        'news.blurCopy': 'Ajusta el desenfoque aplicado a las imágenes de noticias.',
+        'news.blurOff': 'Sin desenfoque',
+        'news.blurHigh': 'Alto',
         'account.subtitle': 'Tu identidad, skin y conexiones.',
         'settings.kicker': 'Preferencias del launcher',
         'settings.title': 'Configuracion',
@@ -572,6 +583,13 @@ const translations = {
         'social.checkingSession': 'Checking your secure session.',
         'social.panel': 'Social panel',
         'social.selectPerson': 'Select a person or conversation.',
+        'social.wipTitle': 'Social — Work in progress',
+        'social.wipCopy': 'This feature is not available yet. Friends, presence, and chat do not work in this version.',
+        'news.settingsKicker': 'News',
+        'news.blurTitle': 'Image blur',
+        'news.blurCopy': 'Adjust the blur applied to news images.',
+        'news.blurOff': 'No blur',
+        'news.blurHigh': 'High',
         'account.subtitle': 'Your identity, skin, and connections.',
         'settings.kicker': 'Launcher preferences',
         'settings.title': 'Settings',
@@ -844,6 +862,7 @@ function applyLanguage(language = currentLanguage) {
     renderDiscordState(lastDiscordUser)
     if (lastDiagnosticData) renderDiagnosticReport(lastDiagnosticData)
     if (lastBackendReadiness) renderBackendReadiness(lastBackendReadiness)
+    if (latestNewsItems.length) renderDynamicNews(latestNewsItems)
     renderSocialState(socialState)
 }
 
@@ -898,6 +917,7 @@ function stopInstallPulse() {
 }
 
 let announcements = {}
+let latestNewsItems = []
 const logHistory = ['Inicializando componentes base del entorno...']
 const SUPPORT_URL = 'https://sites.google.com/view/obsidianstudios/feedback-launcher'
 const BUG_DISCORD_URL = 'https://discord.gg/eU8n9PYN9Q'
@@ -912,6 +932,36 @@ function formatNewsDate(value) {
     const date = new Date(value)
     if (Number.isNaN(date.getTime())) return ''
     return new Intl.DateTimeFormat(currentLanguage === 'en' ? 'en-US' : 'es-MX', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(date)
+}
+
+function renderNewsMarkdown(value) {
+    if (window.obsidianMarkdown?.renderMarkdown) return window.obsidianMarkdown.renderMarkdown(value)
+    return '<p>' + escapeHtml(value) + '</p>'
+}
+
+function newsPlainText(value, maxLength = 500) {
+    if (window.obsidianMarkdown?.markdownToPlainText) return window.obsidianMarkdown.markdownToPlainText(value, maxLength)
+    return String(value || '').replace(/\s+/g, ' ').trim().slice(0, maxLength)
+}
+
+function newsImageMarkup(item = {}, className = 'news-item-image') {
+    const relatedProjectId = item.project_id || (item.action?.type === 'project' ? item.action.value : '')
+    const relatedProject = currentServers.find((project) => project.id === relatedProjectId)
+    const imageUrl = cleanImageUrl(item.image || relatedProject?.announcement_image || relatedProject?.bg_image || relatedProject?.image)
+    if (!imageUrl) return '<span class="news-image-placeholder" aria-hidden="true">◇</span>'
+    return '<img class="' + className + '" src="' + escapeHtml(imageUrl) + '" alt="" loading="lazy" decoding="async" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="news-image-placeholder" aria-hidden="true" hidden>◇</span>'
+}
+
+function applyNewsImageBlur(value = newsImageBlur, persist = false) {
+    newsImageBlur = Math.max(0, Math.min(16, Math.round(Number(value) || 0)))
+    document.documentElement.style.setProperty('--news-image-blur', `${newsImageBlur}px`)
+    if (newsBlurSlider) newsBlurSlider.value = String(newsImageBlur)
+    if (newsBlurValue) newsBlurValue.innerText = String(newsImageBlur)
+    if (persist) localStorage.setItem('obsidian.newsImageBlur', String(newsImageBlur))
+}
+
+window.updateNewsImageBlur = function(value) {
+    applyNewsImageBlur(value, true)
 }
 
 function setServiceState(node, statusNode, state, label) {
@@ -933,18 +983,20 @@ function renderServiceStatus() {
 function renderDynamicNews(items = []) {
     if (!newsLayout || !newsFeed) return
     const list = Array.isArray(items) ? items.filter((item) => item && item.id) : []
+    latestNewsItems = list
     announcements = Object.fromEntries(list.map((item) => [item.id, {
         ...item,
         date: formatNewsDate(item.date),
-        actionLabel: item.action?.label || 'Abrir'
+        actionLabel: item.action?.label || (currentLanguage === 'en' ? 'Open' : 'Abrir')
     }]))
     if (!list.length) {
-        newsLayout.innerHTML = '<article class="news-featured news-placeholder"><span class="news-date">Obsidian Broadcast</span><h2>Sin publicaciones disponibles</h2><p>El catalogo sigue funcionando. Vuelve a sincronizar para consultar las noticias.</p></article><div class="news-feed" id="news-feed"></div>'
+        newsLayout.innerHTML = '<article class="news-featured news-placeholder"><span class="news-date">Obsidian Broadcast</span><h2>' + escapeHtml(currentLanguage === 'en' ? 'No news available' : 'Sin publicaciones disponibles') + '</h2><p>' + escapeHtml(currentLanguage === 'en' ? 'The catalog is still available. Sync again to check for news.' : 'El catálogo sigue funcionando. Vuelve a sincronizar para consultar las noticias.') + '</p></article><div class="news-feed" id="news-feed"></div>'
         return
     }
     const featured = list.find((item) => item.featured) || list[0]
     const rest = list.filter((item) => item.id !== featured.id)
-    newsLayout.innerHTML = '<article class="news-featured reveal-item" role="button" tabindex="0" data-announcement-id="' + escapeHtml(featured.id) + '"><span class="news-date">' + escapeHtml(formatNewsDate(featured.date)) + '</span><div class="news-badge">' + escapeHtml(featured.label || featured.type || 'Noticia') + '</div><h2>' + escapeHtml(featured.title) + '</h2><p>' + escapeHtml(featured.summary || featured.body) + '</p><span class="news-read">' + escapeHtml(featured.action?.label || 'Leer anuncio') + ' -&gt;</span></article><div class="news-feed" id="news-feed">' + rest.map((item) => '<article class="news-item reveal-item" role="button" tabindex="0" data-announcement-id="' + escapeHtml(item.id) + '"><span>' + escapeHtml(formatNewsDate(item.date)) + '</span><div><strong>' + escapeHtml(item.title) + '</strong><p>' + escapeHtml(item.summary || item.body) + '</p><b>' + escapeHtml(item.action?.label || 'Leer anuncio') + ' -&gt;</b></div></article>').join('') + '</div>'
+    const readLabel = currentLanguage === 'en' ? 'Read article' : 'Leer noticia'
+    newsLayout.innerHTML = '<article class="news-featured reveal-item" role="button" tabindex="0" data-announcement-id="' + escapeHtml(featured.id) + '"><div class="news-featured-media">' + newsImageMarkup(featured, 'news-featured-image') + '</div><div class="news-featured-shade"></div><div class="news-featured-copy"><span class="news-date">' + escapeHtml(formatNewsDate(featured.date)) + '</span><div class="news-badge">' + escapeHtml(featured.label || featured.type || (currentLanguage === 'en' ? 'News' : 'Noticia')) + '</div><h2>' + escapeHtml(featured.title) + '</h2><p>' + escapeHtml(newsPlainText(featured.summary || featured.body, 320)) + '</p><span class="news-read">' + escapeHtml(featured.action?.label || readLabel) + ' -&gt;</span></div></article><div class="news-feed" id="news-feed">' + rest.map((item) => '<article class="news-item reveal-item" role="button" tabindex="0" data-announcement-id="' + escapeHtml(item.id) + '"><span class="news-item-thumb">' + newsImageMarkup(item) + '</span><div class="news-item-copy"><span class="news-item-date">' + escapeHtml(formatNewsDate(item.date)) + '</span><strong>' + escapeHtml(item.title) + '</strong><p>' + escapeHtml(newsPlainText(item.summary || item.body, 180)) + '</p><b>' + escapeHtml(item.action?.label || readLabel) + ' -&gt;</b></div></article>').join('') + '</div>'
     newsLayout.querySelectorAll('[data-announcement-id]').forEach((node) => {
         const open = () => window.openAnnouncement(node.dataset.announcementId)
         node.addEventListener('click', open)
@@ -2422,7 +2474,7 @@ window.openAnnouncement = function(id) {
         announcementImage.alt = imageUrl ? item.title : ''
     }
     announcementTitle.innerText = item.title
-    announcementBody.innerText = item.body
+    announcementBody.innerHTML = renderNewsMarkdown(item.body)
     announcementAction.innerText = item.actionLabel
     announcementAction.style.display = item.action ? 'inline-flex' : 'none'
     announcementModal.classList.add('open')
@@ -2708,6 +2760,12 @@ function socialEmptyAction(title, copy, actionLabel = '', action = '') {
 
 function socialUnavailablePresentation(reason = socialState.reason) {
     const english = currentLanguage === 'en'
+    if (reason === 'social_wip') return {
+        title: english ? 'Social — Work in progress' : 'Social — En desarrollo',
+        copy: english ? 'Friends, presence, and chat are not available in this version.' : 'Amigos, presencia y chat no están disponibles en esta versión.',
+        actionLabel: '',
+        action: ''
+    }
     if (reason === 'minecraft_required' || reason === 'backend_session_required') return {
         title: english ? 'Connect your Minecraft account' : 'Conecta tu cuenta de Minecraft',
         copy: english ? 'Sign in with Microsoft to create a verified profile and use Obsidian Social.' : 'Inicia sesión con Microsoft para crear un perfil verificado y usar Obsidian Social.',
@@ -2789,6 +2847,16 @@ function renderSocialDetail() {
 }
 
 function renderSocialState(data = socialState) {
+    if (SOCIAL_WIP) data = {
+        ...data,
+        available: false,
+        loading: false,
+        reason: 'social_wip',
+        message: '',
+        presence: 'offline',
+        friends: [], incomingRequests: [], outgoingRequests: [], blockedUsers: [], notifications: [], conversations: [],
+        capabilities: { search: false, requests: false, presence: false, blocks: false, chat: false }
+    }
     socialState = { ...socialState, ...data, capabilities: { ...(data.capabilities || {}) } }
     const notices = Array.isArray(socialState.notifications) ? socialState.notifications.length : 0
     const incoming = Array.isArray(socialState.incomingRequests) ? socialState.incomingRequests.length : 0
@@ -2810,7 +2878,8 @@ function renderSocialState(data = socialState) {
                 : '<i></i><span><b>' + escapeHtml(unavailable.title) + '</b><small>' + escapeHtml(currentLanguage === 'en' ? unavailable.copy : (socialState.message || unavailable.copy)) + '</small></span>'
     }
     if (socialRefreshButton) {
-        socialRefreshButton.disabled = socialState.loading === true
+        socialRefreshButton.disabled = SOCIAL_WIP || socialState.loading === true
+        socialRefreshButton.hidden = SOCIAL_WIP
         socialRefreshButton.classList.toggle('is-loading', socialState.loading === true)
     }
     if (socialPresenceSelect) {
@@ -2879,6 +2948,11 @@ window.runSocialAction = function(type, targetId = '', extra = {}) {
 }
 
 window.refreshSocialState = function(showFeedback = false) {
+    if (SOCIAL_WIP) {
+        renderSocialState({ ...socialState, loading: false, available: false, reason: 'social_wip' })
+        if (showFeedback) showToast(socialLocale('Social sigue en desarrollo y todavía no funciona.', 'Social is still a work in progress and does not work yet.'), 'info')
+        return
+    }
     if (socialState.loading) return
     socialState = { ...socialState, loading: true }
     renderSocialState(socialState)
@@ -3466,7 +3540,7 @@ ipcRenderer.on('minecraft-profile', (event, profile) => {
     if (appearanceModal?.classList.contains('open') && !appearanceOperation.loading) renderAppearanceManager(profile)
     previewSkin()
     renderServiceStatus()
-    ipcRenderer.send('request-social-state')
+    window.refreshSocialState()
 })
 
 ipcRenderer.on('playtime-stats', (event, projects) => {
@@ -3513,6 +3587,7 @@ ipcRenderer.on('progress', (event, percent) => { const safe = Math.max(0, Math.m
 setButtonState()
 renderServiceStatus()
 try { renderMinecraftDefaultSettings(JSON.parse(localStorage.getItem('obsidian.minecraftDefaults') || 'null') || DEFAULT_MINECRAFT_DEFAULTS) } catch (err) { renderMinecraftDefaultSettings(DEFAULT_MINECRAFT_DEFAULTS) }
+applyNewsImageBlur(newsImageBlur)
 applyLanguage(currentLanguage)
 initIntro()
 const savedRam = localStorage.getItem('obsidian.ram') || '4'

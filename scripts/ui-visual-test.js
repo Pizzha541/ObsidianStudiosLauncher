@@ -9,6 +9,7 @@ const filtersScreenshotPath = path.join(outputDir, 'instances-filters-qa.png')
 const compactScreenshotPath = path.join(outputDir, 'instances-compact-qa.png')
 const settingsScreenshotPath = path.join(outputDir, 'settings-qa.png')
 const socialScreenshotPath = path.join(outputDir, 'social-qa.png')
+const newsScreenshotPath = path.join(outputDir, 'news-qa.png')
 const reportPath = path.join(outputDir, 'instances-qa.json')
 const content = JSON.parse(fs.readFileSync(path.join(root, 'content', 'launcher-content.json'), 'utf8'))
 const supportFixture = '**Obsidian Studios Launcher — Soporte**\n\n💻 **PC:** Windows 11\n⚙️ **CPU:** AMD Ryzen\n🎮 **GPU:** NVIDIA\n🧠 **RAM:** 16 GB\n☕ **Java:** Java 21\n📦 **Minecraft:** v1.21.8\n🟡 **Estado:** Hay elementos por revisar\n⚠️ **Problema:** Acceso privado pendiente'
@@ -257,6 +258,35 @@ app.whenReady().then(async () => {
     if (!interactions.activeViews.every(Boolean) || !interactions.consoleOpens || !interactions.downloadsOpen) {
         throw new Error(`Fallo de interaccion: ${JSON.stringify(interactions)}`)
     }
+    const newsExperience = await win.webContents.executeJavaScript(`(() => {
+        window.switchTab('news');
+        const cardsBeforeClick = document.querySelectorAll('[data-announcement-id]').length;
+        const imagesBeforeClick = document.querySelectorAll('.news-featured-image, .news-item-image').length;
+        window.updateNewsImageBlur(7);
+        const blur = getComputedStyle(document.documentElement).getPropertyValue('--news-image-blur').trim();
+        window.openAnnouncement('pruebas');
+        const body = document.getElementById('announcement-body');
+        const result = {
+            cardsBeforeClick,
+            imagesBeforeClick,
+            blur,
+            markdownHeading: Boolean(body?.querySelector('h2, h3')),
+            markdownStrong: Boolean(body?.querySelector('strong')),
+            markdownList: Boolean(body?.querySelector('ul')),
+            unsafeHtml: Boolean(body?.querySelector('script')),
+            modalOpen: document.getElementById('announcement-modal')?.classList.contains('open') === true
+        };
+        window.closeAnnouncement();
+        window.updateNewsImageBlur(0);
+        return result;
+    })()`)
+    if (newsExperience.cardsBeforeClick < 2 || newsExperience.imagesBeforeClick < 2 || newsExperience.blur !== '7px' || !newsExperience.markdownHeading || !newsExperience.markdownStrong || !newsExperience.markdownList || newsExperience.unsafeHtml || !newsExperience.modalOpen) {
+        throw new Error(`Fallo de noticias con imágenes o Markdown: ${JSON.stringify(newsExperience)}`)
+    }
+    await win.webContents.executeJavaScript(`window.switchTab('news')`)
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    const newsImage = await win.webContents.capturePage()
+    fs.writeFileSync(newsScreenshotPath, newsImage.toPNG())
     const socialLayout = await win.webContents.executeJavaScript(`(() => {
         window.switchTab('social');
         window.setSocialView('messages');
@@ -271,7 +301,7 @@ app.whenReady().then(async () => {
             accountMixed: document.querySelector('#view-account #social-hub') !== null
         };
     })()`)
-    if (!socialLayout.active || !socialLayout.hub || socialLayout.tabs !== 6 || socialLayout.prepared !== 'online' || !socialLayout.chat || !socialLayout.composerDisabled || socialLayout.overflow || socialLayout.accountMixed) {
+    if (!socialLayout.active || !socialLayout.hub || socialLayout.tabs !== 6 || socialLayout.prepared !== 'prepared' || !socialLayout.chat || !socialLayout.composerDisabled || socialLayout.overflow || socialLayout.accountMixed) {
         throw new Error(`Fallo visual del sistema social: ${JSON.stringify(socialLayout)}`)
     }
     await win.webContents.executeJavaScript(`document.getElementById('social-hub')?.scrollIntoView({ block: 'start' })`)
@@ -296,7 +326,7 @@ app.whenReady().then(async () => {
         window.setLanguage('es');
         return { spanish, english, searchDisabled, state: document.getElementById('social-status')?.dataset.state };
     })()`)
-    if (!unavailableSocial.spanish.includes('Social está en preparación') || !unavailableSocial.english.includes('Social is being prepared') || !unavailableSocial.searchDisabled || unavailableSocial.state !== 'prepared') {
+    if (!unavailableSocial.spanish.includes('Social — En desarrollo') || !unavailableSocial.english.includes('Social — Work in progress') || !unavailableSocial.searchDisabled || unavailableSocial.state !== 'prepared') {
         throw new Error(`Fallo del estado Social no disponible: ${JSON.stringify(unavailableSocial)}`)
     }
     win.webContents.send('all-servers-info', [...projects, {
@@ -463,7 +493,7 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 250))
     const settingsImage = await win.webContents.capturePage()
     fs.writeFileSync(settingsScreenshotPath, settingsImage.toPNG())
-    const report = { ...layout, catalogRefresh, privateAccessLayout, orphanLayout, adminRemovedLayout, actionButtons: { ...actionButtons, installingLabel, stopState, playState }, filterLayout, compactLayout, interactions, socialLayout, diagnosticLayout, settingsTranslation, updateModal, clipboardTest: { copied: clipboardTest.copied, markdown: clipboardTest.markdown, emoji: clipboardTest.emoji, compact: clipboardTest.compact }, screenshot: screenshotPath, filtersScreenshot: filtersScreenshotPath, compactScreenshot: compactScreenshotPath, socialScreenshot: socialScreenshotPath, settingsScreenshot: settingsScreenshotPath }
+    const report = { ...layout, catalogRefresh, privateAccessLayout, orphanLayout, adminRemovedLayout, actionButtons: { ...actionButtons, installingLabel, stopState, playState }, filterLayout, compactLayout, interactions, newsExperience, socialLayout, diagnosticLayout, settingsTranslation, updateModal, clipboardTest: { copied: clipboardTest.copied, markdown: clipboardTest.markdown, emoji: clipboardTest.emoji, compact: clipboardTest.compact }, screenshot: screenshotPath, filtersScreenshot: filtersScreenshotPath, compactScreenshot: compactScreenshotPath, newsScreenshot: newsScreenshotPath, socialScreenshot: socialScreenshotPath, settingsScreenshot: settingsScreenshotPath }
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2))
     console.log(JSON.stringify(report, null, 2))
     win.destroy()

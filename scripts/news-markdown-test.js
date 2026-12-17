@@ -1,0 +1,15 @@
+const assert = require('assert')
+const { markdownToPlainText, renderMarkdown } = require('../src/news-markdown')
+
+const rendered = renderMarkdown('# Título\n\n**Importante** y *énfasis*.\n\n- Uno\n- Dos\n\n[Web](https://example.com/a?q=1)\n\n<script>alert(1)</script>')
+assert(rendered.includes('<h2>Título</h2>'))
+assert(rendered.includes('<strong>Importante</strong>'))
+assert(rendered.includes('<em>énfasis</em>'))
+assert(rendered.includes('<ul><li>Uno</li><li>Dos</li></ul>'))
+assert(rendered.includes('href="https://example.com/a?q=1"'))
+assert(!rendered.includes('<script>'))
+assert(rendered.includes('&lt;script&gt;alert(1)&lt;/script&gt;'))
+assert(!renderMarkdown('[Malo](javascript:alert(1))').includes('href='))
+assert.strictEqual(markdownToPlainText('## Hola\n- **Mundo**'), 'Hola Mundo')
+
+console.log('News Markdown: renderizado seguro y resumen limpio verificados.')

@@ -59,7 +59,7 @@ let backendIdentity = null
 let backendAuthPromise = null
 
 const DISCORD_CLIENT_ID = '1381170351630848070'
-const DISPLAY_VERSION = '1.1.04'
+const DISPLAY_VERSION = '1.1.05'
 const LAUNCHER_UPDATE_URL = 'https://gist.githubusercontent.com/Pizzha541/32889023a7d8f63c93130e44197ffe6d/raw'
 const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/Pizzha541/ObsidianStudiosLauncher/releases/latest'
 const MINECRAFT_PROFILE_URL = 'https://api.minecraftservices.com/minecraft/profile'
