@@ -4,7 +4,7 @@
     "message": "",
     "title": "Obsidian Studios"
   },
-  "generated_at": "2026-12-19T20:15:35.944423300+00:00",
+  "generated_at": "2026-12-19T20:17:00.850869300+00:00",
   "news": [
     {
       "action": null,
@@ -34,7 +34,7 @@
       "changelog": [
         "Rolagregado"
       ],
-      "description": "Prueba modpack 2 3",
+      "description": "Prueba modpack 2 3 4 ",
       "featured": false,
       "file": {
         "sha256": "04216a5eed36c3ee05a078bddeb5216dc72b26b45c9f6f9644c3bd70bc79f64d",
@@ -47,8 +47,8 @@
       "loader": "fabric",
       "loader_version": "0.20.1",
       "minecraft_version": "26.3",
-      "name": "hardcore leif y sebastian",
-      "project_version": "1.0.0",
+      "name": "hardcore leif y sebastian 5",
+      "project_version": "1.0.2",
       "trailer_url": ""
     }
   ],
