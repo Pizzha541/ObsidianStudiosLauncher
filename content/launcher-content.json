@@ -4,7 +4,7 @@
     "message": "",
     "title": "Obsidian Studios"
   },
-  "generated_at": "2026-12-19T19:57:51.919938400+00:00",
+  "generated_at": "2026-12-19T20:01:51.019708900+00:00",
   "news": [
     {
       "action": null,
@@ -48,7 +48,7 @@
       "loader_version": "0.20.1",
       "minecraft_version": "26.3",
       "name": "hardcore leif y sebastian",
-      "project_version": "1.0.1",
+      "project_version": "1.0.0",
       "trailer_url": ""
     }
   ],
