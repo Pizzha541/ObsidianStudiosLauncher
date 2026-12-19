@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.06 (internamente 1.1.6) - sin publicar
+
+- Bloqueo real de lanzamientos duplicados mientras Java, loaders y assets se preparan.
+- Eliminación asíncrona de instancias con reintentos, errores controlados y protección cuando Minecraft está ocupado.
+- Nuevo formulario de soporte con descripción, vista previa, confirmación, censura de datos sensibles y copia manual.
+- Envío opcional de reportes mediante Formspree, con timeout, prevención de duplicados y cooldown local.
+- Integración de Discord preparada para backend sin incluir ni exponer ningún webhook en el Launcher.
+
 ## 1.1.05 (internamente 1.1.5) - 2026-12-17
 
 - Noticias con imágenes visibles desde las tarjetas, incluyendo la imagen del modpack relacionado cuando corresponde.

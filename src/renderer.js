@@ -122,6 +122,15 @@ const backendReadinessTitle = document.getElementById('backend-readiness-title')
 const backendReadinessCopy = document.getElementById('backend-readiness-copy')
 const backendReadinessUpdated = document.getElementById('backend-readiness-updated')
 const diagnosticSummary = document.getElementById('diagnostic-summary')
+const supportProblem = document.getElementById('support-problem')
+const supportIncludeTechnical = document.getElementById('support-include-technical')
+const supportPreviewButton = document.getElementById('support-preview-button')
+const supportSendButton = document.getElementById('support-send-button')
+const supportReportState = document.getElementById('support-report-state')
+const supportPreviewModal = document.getElementById('support-preview-modal')
+const supportPreviewText = document.getElementById('support-preview-text')
+const supportConfirmCheckbox = document.getElementById('support-confirm-checkbox')
+const supportConfirmSend = document.getElementById('support-confirm-send')
 const socialHub = document.getElementById('social-hub')
 const socialStatus = document.getElementById('social-status')
 const socialNotificationCount = document.getElementById('social-notification-count')
@@ -188,6 +197,10 @@ let activeLauncherUpdate = null
 let logSearchTerm = ''
 let installPulseTimer = null
 let installPulseStep = 0
+let launchPreparing = false
+let minecraftRunning = false
+let installActive = false
+let instanceDeletePending = false
 let lastImportantToast = ''
 let lastImportantToastAt = 0
 let lastToastSignature = ''
@@ -209,6 +222,8 @@ let appearanceSelection = null
 let lastDiscordUser = null
 let lastDiagnosticReport = ''
 let lastDiagnosticData = null
+let preparedSupportReport = null
+let supportReportPending = false
 let lastBackendReadiness = null
 let lastDownloadState = null
 let socialState = { available: false, loading: false, reason: 'backend_disabled', friends: [], incomingRequests: [], outgoingRequests: [], blockedUsers: [], notifications: [], conversations: [], capabilities: {} }
@@ -265,13 +280,26 @@ const translations = {
         'diagnostic.title': 'Comprobación del equipo',
         'diagnostic.copy': 'Revisa Java, memoria, instalación, conexión, cuenta y acceso de la instancia seleccionada.',
         'diagnostic.copyReport': 'Copiar para soporte',
-        'diagnostic.reportCopy': 'Informe seguro con diagnóstico y especificaciones del PC.',
+        'diagnostic.reportCopy': 'Describe el problema, revisa los datos y envía un reporte seguro.',
         'diagnostic.correct': 'correctas',
         'diagnostic.review': 'por revisar',
         'diagnostic.collecting': 'Recopilando especificaciones...',
         'diagnostic.ok': 'Correcto',
         'diagnostic.warn': 'Conviene revisarlo',
         'diagnostic.help': 'Si algo aparece en amarillo, selecciónalo junto con la consola cuando pidas ayuda. El botón copia un resumen técnico sin contraseñas ni tokens.',
+        'support.describe': 'Describe qué ocurrió',
+        'support.describePlaceholder': 'Explica qué estabas haciendo y qué salió mal.',
+        'support.includeTechnical': 'Incluir detalles técnicos',
+        'support.technicalCopy': 'Añade únicamente errores recientes censurados; nunca tokens ni rutas personales.',
+        'support.preview': 'Vista previa',
+        'support.send': 'Enviar reporte',
+        'support.copy': 'Copiar reporte',
+        'support.privacy': 'Nada se envía sin mostrarte primero la vista previa y pedir confirmación.',
+        'support.previewKicker': 'Soporte seguro',
+        'support.previewTitle': 'Revisa el reporte antes de enviarlo',
+        'support.previewCopy': 'Comprueba que no contenga información que no quieras compartir.',
+        'support.confirm': 'Confirmo que revisé el contenido y autorizo su envío.',
+        'support.confirmSend': 'Confirmar y enviar',
         'diagnostic.checking': 'Comprobando el equipo...',
         'services.kicker': 'Servicios',
         'services.title': 'Servicios y backend',
@@ -512,13 +540,26 @@ const translations = {
         'diagnostic.title': 'Computer check',
         'diagnostic.copy': 'Checks Java, memory, installation, connection, account and access for the selected instance.',
         'diagnostic.copyReport': 'Copy for support',
-        'diagnostic.reportCopy': 'Safe report with diagnostics and PC specifications.',
+        'diagnostic.reportCopy': 'Describe the problem, review the data, and send a safe report.',
         'diagnostic.correct': 'correct',
         'diagnostic.review': 'to review',
         'diagnostic.collecting': 'Collecting specifications...',
         'diagnostic.ok': 'Correct',
         'diagnostic.warn': 'Worth reviewing',
         'diagnostic.help': 'If something appears in yellow, include it with the console when asking for help. The button copies a technical summary without passwords or tokens.',
+        'support.describe': 'Describe what happened',
+        'support.describePlaceholder': 'Explain what you were doing and what went wrong.',
+        'support.includeTechnical': 'Include technical details',
+        'support.technicalCopy': 'Adds only redacted recent errors; never tokens or personal paths.',
+        'support.preview': 'Preview',
+        'support.send': 'Send report',
+        'support.copy': 'Copy report',
+        'support.privacy': 'Nothing is sent before showing a preview and asking for confirmation.',
+        'support.previewKicker': 'Secure support',
+        'support.previewTitle': 'Review the report before sending',
+        'support.previewCopy': 'Check that it contains only information you want to share.',
+        'support.confirm': 'I reviewed the content and authorize sending it.',
+        'support.confirmSend': 'Confirm and send',
         'diagnostic.checking': 'Checking this PC...',
         'services.kicker': 'Services',
         'services.title': 'Services and backend',
@@ -1828,6 +1869,7 @@ function getCardActionIcon(mode) {
 }
 
 function selectCatalogProject(server, status, action = '') {
+    if (launchPreparing) return showToast(currentLanguage === 'en' ? 'Wait until Minecraft finishes preparing.' : 'Espera a que termine la preparación de Minecraft.', 'info')
     pendingCardAction = action ? { projectId: server.id, action } : null
     targetServerId = server.id
     document.querySelectorAll('.card').forEach((item) => item.classList.toggle('active', item.dataset.serverId === server.id))
@@ -1978,19 +2020,20 @@ function setButtonState({ canInstall = false, canPlay = false, canStop = false, 
     const installButton = document.querySelector('.btn.install')
     const playButton = document.querySelector('.btn.play')
     const deleteButton = document.querySelector('.btn.delete-instance')
+    const globallyBlocked = launchPreparing || installActive || instanceDeletePending
     installButtonLabel = installLabel
     if (installButton) {
         installButton.style.display = canInstall ? 'inline-flex' : 'none'
-        installButton.disabled = !canInstall || actionsDisabled
+        installButton.disabled = !canInstall || actionsDisabled || globallyBlocked || minecraftRunning
         const label = installButton.querySelector('span')
         if (label) label.innerText = installLabel
         else installButton.innerText = installLabel
         installButton.dataset.action = installLabel.toLowerCase()
     }
-    setPrimaryGameButtonState(playButton, { visible: canPlay || canStop, running: canStop, disabled: canStop ? false : (!canPlay || actionsDisabled) })
+    setPrimaryGameButtonState(playButton, { visible: canPlay || canStop, running: canStop, disabled: launchPreparing || installActive || instanceDeletePending || (canStop ? false : (!canPlay || actionsDisabled)) })
     if (deleteButton) {
         deleteButton.style.display = canDelete ? 'inline-flex' : 'none'
-        deleteButton.disabled = !canDelete || actionsDisabled
+        deleteButton.disabled = !canDelete || actionsDisabled || globallyBlocked || minecraftRunning
     }
 }
 
@@ -2501,6 +2544,7 @@ window.activateAnnouncement = function(event, id) {
     }
 }
 window.selectProjectById = function(projectId) {
+    if (launchPreparing) return showToast(currentLanguage === 'en' ? 'Wait until Minecraft finishes preparing.' : 'Espera a que termine la preparación de Minecraft.', 'info')
     const project = currentServers.find((server) => server.id === projectId)
     if (!project) return
     targetServerId = project.id
@@ -2717,6 +2761,95 @@ window.copyDiagnosticReport = async function() {
         successMessage: 'Informe de soporte y especificaciones copiado.'
     })
 }
+
+function setSupportReportState(message, state = 'idle') {
+    if (!supportReportState) return
+    supportReportState.innerText = message
+    supportReportState.dataset.state = state
+}
+
+function setSupportReportPending(pending, message = '') {
+    supportReportPending = Boolean(pending)
+    for (const button of [supportPreviewButton, supportSendButton, supportConfirmSend]) {
+        if (button) button.disabled = supportReportPending || (button === supportConfirmSend && !supportConfirmCheckbox?.checked)
+    }
+    if (message) setSupportReportState(message, pending ? 'loading' : 'idle')
+}
+
+window.previewSupportReport = async function() {
+    if (supportReportPending) return
+    const description = String(supportProblem?.value || '').trim()
+    if (description.length < 8) return showToast(currentLanguage === 'en' ? 'Describe the problem with at least 8 characters.' : 'Describe el problema con al menos 8 caracteres.', 'error')
+    setSupportReportPending(true, currentLanguage === 'en' ? 'Preparing…' : 'Preparando…')
+    try {
+        const result = await ipcRenderer.invoke('prepare-support-report', { description, includeTechnical: supportIncludeTechnical?.checked === true })
+        if (!result?.ok || !result.report) throw new Error(result?.message || 'No se pudo preparar el reporte.')
+        preparedSupportReport = result.report
+        if (supportPreviewText) supportPreviewText.innerText = preparedSupportReport.preview || ''
+        if (supportConfirmCheckbox) supportConfirmCheckbox.checked = false
+        if (supportConfirmSend) supportConfirmSend.disabled = true
+        supportPreviewModal?.classList.add('open')
+        supportPreviewModal?.setAttribute('aria-hidden', 'false')
+        setSupportReportState(currentLanguage === 'en' ? 'Preview ready. Nothing has been sent.' : 'Vista previa lista. Todavía no se ha enviado nada.', 'ready')
+    } catch (error) {
+        setSupportReportState(error?.message || 'No se pudo preparar el reporte.', 'error')
+        showToast(error?.message || 'No se pudo preparar el reporte.', 'error')
+    } finally {
+        setSupportReportPending(false)
+    }
+}
+
+window.closeSupportPreview = function() {
+    if (supportReportPending) return
+    supportPreviewModal?.classList.remove('open')
+    supportPreviewModal?.setAttribute('aria-hidden', 'true')
+}
+
+window.updateSupportConfirmation = function() {
+    if (supportConfirmSend) supportConfirmSend.disabled = supportReportPending || supportConfirmCheckbox?.checked !== true
+}
+
+window.copySupportReport = async function() {
+    if (!preparedSupportReport?.preview) {
+        await window.previewSupportReport()
+        if (!preparedSupportReport?.preview) return
+    }
+    return copyTextSafely(preparedSupportReport.preview, {
+        button: document.getElementById('copy-diagnostic-button'),
+        successLabel: currentLanguage === 'en' ? 'Report copied' : 'Reporte copiado',
+        successMessage: currentLanguage === 'en' ? 'Support report copied.' : 'Reporte de soporte copiado.'
+    })
+}
+
+window.sendSupportReport = async function() {
+    if (supportReportPending || !preparedSupportReport?.reportId || supportConfirmCheckbox?.checked !== true) return
+    setSupportReportPending(true, currentLanguage === 'en' ? 'Sending…' : 'Enviando…')
+    try {
+        const result = await ipcRenderer.invoke('send-support-report', { reportId: preparedSupportReport.reportId, confirmed: true })
+        if (!result?.ok) throw new Error(result?.message || 'No se pudo enviar el reporte.')
+        const message = (currentLanguage === 'en' ? 'Report sent successfully. ID: ' : 'Reporte enviado correctamente. ID: ') + result.reportId
+        setSupportReportState(message, 'success')
+        showToast(message, 'success')
+        preparedSupportReport = null
+        supportPreviewModal?.classList.remove('open')
+        supportPreviewModal?.setAttribute('aria-hidden', 'true')
+    } catch (error) {
+        const message = error?.message || (currentLanguage === 'en' ? 'The report could not be sent. You can copy it manually.' : 'No se pudo enviar el reporte. Puedes copiarlo y enviarlo manualmente.')
+        setSupportReportState(message, 'error')
+        showToast(message, 'error')
+    } finally {
+        setSupportReportPending(false)
+    }
+}
+
+const invalidateSupportPreview = () => {
+    preparedSupportReport = null
+    if (supportConfirmCheckbox) supportConfirmCheckbox.checked = false
+    if (supportConfirmSend) supportConfirmSend.disabled = true
+    setSupportReportState(currentLanguage === 'en' ? 'Preview required before sending.' : 'Debes revisar una nueva vista previa antes de enviar.', 'idle')
+}
+supportProblem?.addEventListener('input', invalidateSupportPreview)
+supportIncludeTechnical?.addEventListener('change', invalidateSupportPreview)
 
 window.toggleSupportPanel = function(panel) {
     const card = panel === 'backend'
@@ -3118,6 +3251,7 @@ window.recheckDiscordAccess = function() { window.recheckProjectAccess(targetSer
 window.loginDiscord = function() { ipcRenderer.send('login-discord') }
 window.logoutDiscord = function() { ipcRenderer.send('logout-discord'); lastDiscordUser = null; renderDiscordState(); renderServiceStatus() }
 window.instalar = function() {
+    if (launchPreparing || minecraftRunning) return showToast(currentLanguage === 'en' ? 'Wait until Minecraft finishes preparing or close the game.' : 'Espera a que termine la preparación o cierra Minecraft.', 'info')
     if (selectedProject?.orphaned) return showToast('Una instancia retirada no se puede instalar ni actualizar.', 'error')
     if (selectedProject?.maintenance) return showToast(getMaintenanceMessage(selectedProject), 'error')
     if (selectedProject?.isUpdateAvailable) {
@@ -3129,16 +3263,32 @@ window.instalar = function() {
     openLogPanel()
     ipcRenderer.send('install-pack', { update: Boolean(selectedProject?.isUpdateAvailable) })
 }
-window.eliminarInstancia = function(projectId = '') {
+window.eliminarInstancia = async function(projectId = '') {
     const project = getProjectById(projectId) || selectedProject
     if (!project?.id) return
+    if (launchPreparing || installActive || minecraftRunning || instanceDeletePending) return showToast(currentLanguage === 'en' ? 'The instance is busy. Wait before deleting it.' : 'La instancia está ocupada. Espera antes de eliminarla.', 'info')
     const confirmed = window.confirm(`Eliminar los archivos locales de "${project.name}"?\n\nPodras instalarla de nuevo despues.`)
     if (!confirmed) return
     openLogPanel()
     setLaunchStatus('Eliminando archivos locales')
-    ipcRenderer.send('delete-instance', { serverId: project.id })
+    instanceDeletePending = true
+    setButtonState({ canDelete: true, actionsDisabled: true })
+    try {
+        const result = await ipcRenderer.invoke('delete-instance', { serverId: project.id })
+        if (!result?.ok) {
+            setLaunchStatus(result?.message || 'No se pudo eliminar la instancia', 'error')
+            showToast(result?.message || 'No se pudo eliminar la instancia.', 'error')
+        }
+    } catch (error) {
+        setLaunchStatus('No se pudo eliminar la instancia', 'error')
+        showToast(error?.message || 'No se pudo eliminar la instancia.', 'error')
+    } finally {
+        instanceDeletePending = false
+        const latest = getProjectById(project.id) || selectedProject
+        if (latest?.isInstalled) renderProjectPreview(latest)
+    }
 }
-window.jugar = function() { if (selectedProject?.orphaned && !selectedProject.ownerOverrideUnlocked) return showToast('Solo el propietario verificado puede iniciar una instancia retirada.', 'error'); if (selectedProject?.maintenance) return showToast(getMaintenanceMessage(selectedProject), 'error'); openLogPanel(); ipcRenderer.send('launch-game') }
+window.jugar = function() { if (launchPreparing || minecraftRunning) return; if (selectedProject?.orphaned && !selectedProject.ownerOverrideUnlocked) return showToast('Solo el propietario verificado puede iniciar una instancia retirada.', 'error'); if (selectedProject?.maintenance) return showToast(getMaintenanceMessage(selectedProject), 'error'); launchPreparing = true; const playButton = document.querySelector('.btn.play'); setPrimaryGameButtonState(playButton, { visible: true, running: false, disabled: true }); setLaunchStatus(currentLanguage === 'en' ? 'Preparing…' : 'Preparando…', 'installing'); openLogPanel(); ipcRenderer.send('launch-game') }
 window.detenerJuego = function() { ipcRenderer.send('kill-instance') }
 window.runPrimaryGameAction = function() {
     const button = document.getElementById('game-action-button')
@@ -3496,12 +3646,30 @@ ipcRenderer.on('discord-login-success', (event, user) => {
 })
 
 ipcRenderer.on('game-state', (event, running) => {
+    minecraftRunning = Boolean(running)
     const playButton = document.querySelector('.btn.play')
-    setPrimaryGameButtonState(playButton, { visible: Boolean(running || selectedProject?.isInstalled), running: Boolean(running), disabled: false })
-    setLaunchStatus(running ? 'Minecraft en ejecucion' : 'Lista para jugar')
+    setPrimaryGameButtonState(playButton, { visible: Boolean(running || selectedProject?.isInstalled), running: Boolean(running), disabled: launchPreparing })
+    const installButton = document.querySelector('.btn.install')
+    const deleteButton = document.querySelector('.btn.delete-instance')
+    if (installButton) installButton.disabled = minecraftRunning || launchPreparing || installActive
+    if (deleteButton) deleteButton.disabled = minecraftRunning || launchPreparing || installActive || instanceDeletePending
+    setLaunchStatus(running ? 'Minecraft en ejecucion' : launchPreparing ? 'Preparando…' : 'Lista para jugar')
+})
+
+ipcRenderer.on('launch-state', (event, state = {}) => {
+    launchPreparing = state.preparing === true
+    minecraftRunning = state.running === true
+    const playButton = document.querySelector('.btn.play')
+    const installButton = document.querySelector('.btn.install')
+    const deleteButton = document.querySelector('.btn.delete-instance')
+    setPrimaryGameButtonState(playButton, { visible: Boolean(minecraftRunning || selectedProject?.isInstalled), running: minecraftRunning, disabled: launchPreparing })
+    if (installButton) installButton.disabled = launchPreparing || minecraftRunning || installActive
+    if (deleteButton) deleteButton.disabled = launchPreparing || minecraftRunning || installActive || instanceDeletePending
+    if (state.message) setLaunchStatus(state.message, state.error ? 'error' : launchPreparing ? 'installing' : minecraftRunning ? 'ready' : '')
 })
 
 ipcRenderer.on('install-state', (event, isInstalling) => {
+    installActive = Boolean(isInstalling)
     const installButton = document.querySelector('.btn.install')
     const playButton = document.querySelector('.btn.play')
     const deleteButton = document.querySelector('.btn.delete-instance')
@@ -3511,8 +3679,8 @@ ipcRenderer.on('install-state', (event, isInstalling) => {
         if (label) label.innerText = isInstalling ? 'Instalando' : installButtonLabel
         else installButton.innerText = isInstalling ? 'Instalando' : installButtonLabel
     }
-    if (playButton) playButton.disabled = isInstalling
-    if (deleteButton) deleteButton.disabled = isInstalling
+    if (playButton) playButton.disabled = isInstalling || launchPreparing
+    if (deleteButton) deleteButton.disabled = isInstalling || launchPreparing || minecraftRunning || instanceDeletePending
     if (isInstalling) {
         setLaunchStatus('Preparando archivos de la instancia', 'installing')
         startInstallPulse()

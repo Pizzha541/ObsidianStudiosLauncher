@@ -23,14 +23,23 @@ const { detectWindowsGpu, normalizeGlRenderer } = require('./src/main/hardware-i
 const { applyKnownModSoundSettings, applyMinecraftOptionsFile, normalizeMinecraftSettings } = require('./src/main/minecraft-options')
 const { getSafeRamGB, readLauncherPreferences, saveLauncherPreferences } = require('./src/main/launcher-preferences')
 const { formatDisplayVersion, releaseNotesToChangelog } = require('./src/main/launcher-update')
+const { createExclusiveOperation, deleteDirectorySafely, getInstanceBusyResult } = require('./src/main/operation-guard')
+const { buildSupportReport } = require('./src/main/support-report')
 
 let win
 let minecraftProcess = null
 let installInProgress = false
+const launchOperation = createExclusiveOperation()
 let activePlaySession = null
 let latestAccessRequestId = 0
 const ownerOverrideSessions = new Map()
 const OWNER_OVERRIDE_TTL_MS = 15 * 60 * 1000
+const FORMSPREE_SUPPORT_URL = 'https://formspree.io/f/xjyrelpa'
+const SUPPORT_REPORT_COOLDOWN_MS = 60 * 1000
+let supportReportInFlight = false
+let lastSupportReportAt = 0
+const preparedSupportReports = new Map()
+let instanceDeleteInProgress = false
 
 let currentProject = null
 let selectedRAM = '4G'
@@ -59,7 +68,7 @@ let backendIdentity = null
 let backendAuthPromise = null
 
 const DISCORD_CLIENT_ID = '1381170351630848070'
-const DISPLAY_VERSION = '1.1.05'
+const DISPLAY_VERSION = '1.1.06'
 const LAUNCHER_UPDATE_URL = 'https://gist.githubusercontent.com/Pizzha541/32889023a7d8f63c93130e44197ffe6d/raw'
 const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/Pizzha541/ObsidianStudiosLauncher/releases/latest'
 const MINECRAFT_PROFILE_URL = 'https://api.minecraftservices.com/minecraft/profile'
@@ -2535,6 +2544,33 @@ async function buildDiagnosticReport(project = currentProject) {
     const report = lines.join('\\n').slice(0, 1900)
     return { rows, report, hardware, recentErrors: recentErrors.length }
 }
+
+async function prepareSupportReport(input = {}, project = currentProject) {
+    const diagnosticReport = await buildDiagnosticReport(project)
+    const rows = diagnosticReport.rows || []
+    const errors = getRecentSupportErrors(4)
+    const status = rows.some((row) => row.state === 'error')
+        ? 'El diagnóstico requiere atención'
+        : rows.some((row) => row.state === 'warn') ? 'Hay elementos por revisar' : 'Sin errores detectados por el diagnóstico'
+    const report = buildSupportReport({
+        description: input.description,
+        includeTechnical: input.includeTechnical === true,
+        launcherVersion: DISPLAY_VERSION,
+        diagnostic: {
+            instance: project?.name || 'No seleccionada',
+            minecraftVersion: project?.minecraft_version || rows.find((row) => row.key === 'Versión de Minecraft')?.value || 'No disponible',
+            java: rows.find((row) => row.key === 'Java')?.value || 'No disponible',
+            status,
+            hardware: diagnosticReport.hardware,
+            technicalDetails: errors.join('\n').slice(0, 1800)
+        }
+    })
+    preparedSupportReports.set(report.reportId, report)
+    for (const [id, item] of preparedSupportReports) {
+        if (Date.now() - Date.parse(item.createdAt) > 30 * 60 * 1000) preparedSupportReports.delete(id)
+    }
+    return report
+}
 async function buildBackendReadiness() {
     const checkedAt = new Date().toISOString()
     try {
@@ -4492,6 +4528,10 @@ ipcMain.on('install-pack', async () => {
         log('Ya hay una instalacion en curso. Espera a que termine.')
         return
     }
+    if (launchOperation.active || minecraftProcess) {
+        log('No se puede instalar o actualizar mientras Minecraft se está preparando o ejecutando.')
+        return
+    }
 
     const basePath = getInstanceBasePath(currentProject)
     const gamePath = path.join(basePath, 'game')
@@ -4639,123 +4679,115 @@ async function installFabric(gamePath, mcVersion, loaderVersion) {
 
 ipcMain.on('launch-game', async () => {
     log('Solicitud de inicio recibida.')
-
-    if (!currentProject) {
-        log('No hay ninguna instancia activa. Selecciona una instancia y desbloqueala antes de jugar.')
-        return
-    }
-    if (currentProject.orphaned && !isOwnerOverrideUnlocked(currentProject.id)) {
-        log('Esta instancia fue retirada del catálogo. Solo puedes eliminarla o desbloquearla temporalmente como propietario.')
-        return
-    }
-    if (installInProgress) {
-        log('No se puede iniciar mientras hay una instalacion en curso.')
-        return
-    }
-    if (!currentProject.loader) {
-        currentProject.loader = currentProject.fabric_version ? 'fabric' : 'vanilla'
-    }
-    if (currentProject.loader !== 'vanilla' && !currentProject.loader_version && currentProject.fabric_version) {
-        currentProject.loader_version = currentProject.fabric_version
-    }
-    if (currentProject.loader !== 'vanilla' && !currentProject.loader_version) {
-        return log(`No se puede iniciar: falta loader_version para ${currentProject.loader}.`)
+    const rejectLaunch = (message) => {
+        log(message)
+        sendToRenderer('launch-state', { preparing: false, running: Boolean(minecraftProcess), message, error: true })
     }
 
-    const basePath = getInstanceBasePath(currentProject)
+    if (!currentProject) return rejectLaunch('No hay ninguna instancia activa. Selecciona una instancia y desbloqueala antes de jugar.')
+    if (currentProject.orphaned && !isOwnerOverrideUnlocked(currentProject.id)) return rejectLaunch('Esta instancia fue retirada del catálogo. Solo puedes eliminarla o desbloquearla temporalmente como propietario.')
+    if (installInProgress) return rejectLaunch('No se puede iniciar mientras hay una instalacion en curso.')
+    if (minecraftProcess) {
+        log('Solicitud duplicada rechazada: Minecraft ya está ejecutándose.')
+        sendToRenderer('launch-state', { preparing: false, running: true, message: 'Minecraft ya está en ejecución.' })
+        return
+    }
+    if (launchOperation.active) {
+        log('Solicitud duplicada rechazada: la preparación de Minecraft ya está en curso.')
+        sendToRenderer('launch-state', { preparing: true, running: false, message: 'Minecraft ya se está preparando.' })
+        return
+    }
+
+    const launchProject = { ...currentProject }
+    if (!launchProject.loader) launchProject.loader = launchProject.fabric_version ? 'fabric' : 'vanilla'
+    if (launchProject.loader !== 'vanilla' && !launchProject.loader_version && launchProject.fabric_version) launchProject.loader_version = launchProject.fabric_version
+    if (launchProject.loader !== 'vanilla' && !launchProject.loader_version) return rejectLaunch(`No se puede iniciar: falta loader_version para ${launchProject.loader}.`)
+
+    const basePath = getInstanceBasePath(launchProject)
     const gamePath = path.join(basePath, 'game')
-    const instanceState = getInstanceState(currentProject)
+    const instanceState = getInstanceState(launchProject)
     if (!instanceState.isInstalled) {
-        log(`La instancia [${currentProject.name}] no esta instalada todavia. Pulsa Instalar primero.`)
-        sendToRenderer('access-granted', { project: currentProject, ...instanceState })
+        log(`La instancia [${launchProject.name}] no esta instalada todavia. Pulsa Instalar primero.`)
+        sendToRenderer('access-granted', { project: launchProject, ...instanceState })
+        sendToRenderer('launch-state', { preparing: false, running: false, projectId: launchProject.id, message: 'La instancia no está instalada.', error: true })
         return
     }
 
-    const launcher = new Client()
-    let loaderLaunchInfo
-    let authOpts
-    let javaInfo
-    let assetIndexId
-    try {
-        javaInfo = await resolveJavaPath(currentProject, 8, 35)
-        currentProject._resolved_java_path = javaInfo.path
-        log(`Usando Java ${javaInfo.major} para Minecraft ${currentProject.minecraft_version}${javaInfo.managed ? ' (portable)' : ''}.`)
-        loaderLaunchInfo = await installLoader(basePath, gamePath, currentProject)
-        if (loaderLaunchInfo?.customVersion) {
-            currentProject.loader_profile_id = loaderLaunchInfo.customVersion
-        }
-        applyMinecraftDefaultSettings(gamePath)
-        assetIndexId = await getAssetIndexId(gamePath, currentProject.minecraft_version)
-        log(`Asset index oficial detectado: ${assetIndexId}.`)
-        authOpts = await getMinecraftAuthorization()
-    } catch (err) {
-        return log(`No se pudo preparar el inicio de Minecraft: ${err?.message || formatMicrosoftError(err)}`)
-    }
+    const operation = launchOperation.run(async () => {
+        const launcher = new Client()
+        const startedAt = Date.now()
+        sendToRenderer('launch-state', { preparing: true, running: false, projectId: launchProject.id, message: 'Preparando Minecraft y descargando assets' })
+        log(`Preparación de Minecraft iniciada para [${launchProject.name}].`)
+        try {
+            const javaInfo = await resolveJavaPath(launchProject, 8, 35)
+            launchProject._resolved_java_path = javaInfo.path
+            log(`Usando Java ${javaInfo.major} para Minecraft ${launchProject.minecraft_version}${javaInfo.managed ? ' (portable)' : ''}.`)
+            const loaderLaunchInfo = await installLoader(basePath, gamePath, launchProject)
+            if (loaderLaunchInfo?.customVersion) launchProject.loader_profile_id = loaderLaunchInfo.customVersion
+            applyMinecraftDefaultSettings(gamePath)
+            const assetIndexId = await getAssetIndexId(gamePath, launchProject.minecraft_version)
+            log(`Asset index oficial detectado: ${assetIndexId}.`)
+            const authOpts = await getMinecraftAuthorization()
 
-    log(`Iniciando juego para ${currentProject.name}...`)
+            launcher.on('debug', (msg) => log(redactSensitive(msg)))
+            launcher.on('data', (msg) => {
+                const text = redactSensitive(msg).trim()
+                if (text) log(text)
+            })
+            launcher.on('arguments', (args) => {
+                const launchArgs = Array.isArray(args) ? args.join(' ') : String(args)
+                log(`Argumentos de arranque generados: ${redactSensitive(launchArgs)}`)
+            })
+            launcher.on('progress', (e) => {
+                if (e.total) setProgress((e.task / e.total) * 100)
+            })
+            launcher.on('close', (code) => {
+                finishPlaytimeSession()
+                setProgress(0)
+                minecraftProcess = null
+                sendToRenderer('game-state', false)
+                sendToRenderer('launch-state', { preparing: false, running: false, projectId: launchProject.id, message: 'Minecraft finalizado.' })
+                log(`Instancia [${launchProject.name}] finalizada con codigo ${code}.`)
+                if (Number(code) !== 0 || Date.now() - startedAt < 45000) logLatestMinecraftFailure(gamePath)
+            })
 
-    launcher.on('debug', (msg) => log(redactSensitive(msg)))
-    launcher.on('data', (msg) => {
-        const text = redactSensitive(msg).trim()
-        if (text) log(text)
-    })
-    launcher.on('arguments', (args) => {
-        const launchArgs = Array.isArray(args) ? args.join(' ') : String(args)
-        log(`Argumentos de arranque generados: ${redactSensitive(launchArgs)}`)
-    })
-
-    const startedAt = Date.now()
-    const assetRoot = path.join(gamePath, 'assets')
-    const launchAssetIndex = getLaunchAssetIndexName(currentProject, loaderLaunchInfo)
-    log(`Assets configurados: ${assetRoot} (${launchAssetIndex}).`)
-
-    const launchOptions = {
-        customArgs: getProfileJvmArgs(gamePath, loaderLaunchInfo?.customVersion || currentProject.loader_profile_id),
-        authorization: authOpts,
-        root: gamePath,
-        version: {
-            number: currentProject.minecraft_version,
-            type: 'release',
-            custom: loaderLaunchInfo?.customVersion || currentProject.loader_profile_id || undefined
-        },
-        memory: { max: selectedRAM, min: '2G' },
-        javaPath: javaInfo.path,
-        javaVersion: javaInfo.major,
-        overrides: {
-            gameDirectory: gamePath,
-            assetRoot,
-            assetIndex: launchAssetIndex,
-            cwd: gamePath
-        }
-    }
-
-    if (launchOptions.customArgs.length) {
-        log(`Argumentos JVM del perfil aplicados: ${launchOptions.customArgs.length}`)
-    }
-
-    launcher.launch(launchOptions)
-        .then((process) => {
-            minecraftProcess = process
-            if (process) {
-                startPlaytimeSession(currentProject)
-                sendToRenderer('game-state', true)
+            const assetRoot = path.join(gamePath, 'assets')
+            const launchAssetIndex = getLaunchAssetIndexName(launchProject, loaderLaunchInfo)
+            log(`Assets configurados: ${assetRoot} (${launchAssetIndex}).`)
+            const launchOptions = {
+                customArgs: getProfileJvmArgs(gamePath, loaderLaunchInfo?.customVersion || launchProject.loader_profile_id),
+                authorization: authOpts,
+                root: gamePath,
+                version: { number: launchProject.minecraft_version, type: 'release', custom: loaderLaunchInfo?.customVersion || launchProject.loader_profile_id || undefined },
+                memory: { max: selectedRAM, min: '2G' },
+                javaPath: javaInfo.path,
+                javaVersion: javaInfo.major,
+                overrides: { gameDirectory: gamePath, assetRoot, assetIndex: launchAssetIndex, cwd: gamePath }
             }
-        })
-        .catch((err) => log(`Fallo al inicializar nucleo de juego: ${err?.message || String(err)}`))
-
-    launcher.on('progress', (e) => {
-        if (e.total) setProgress((e.task / e.total) * 100)
-    })
-    launcher.on('close', (code) => {
-        finishPlaytimeSession()
-        setProgress(0)
-        minecraftProcess = null
-        sendToRenderer('game-state', false)
-        log(`Instancia finalizada con codigo ${code}.`)
-        if (Number(code) !== 0 || Date.now() - startedAt < 45000) {
-            logLatestMinecraftFailure(gamePath)
+            if (launchOptions.customArgs.length) log(`Argumentos JVM del perfil aplicados: ${launchOptions.customArgs.length}`)
+            log(`Iniciando juego para ${launchProject.name}...`)
+            const process = await launcher.launch(launchOptions)
+            minecraftProcess = process
+            if (!process) throw new Error('El núcleo no devolvió un proceso de Minecraft.')
+            startPlaytimeSession(launchProject)
+            sendToRenderer('game-state', true)
+            log(`Preparación de Minecraft completada para [${launchProject.name}].`)
+            return process
+        } finally {
+            sendToRenderer('launch-state', { preparing: false, running: Boolean(minecraftProcess), projectId: launchProject.id, message: minecraftProcess ? 'Minecraft en ejecución.' : 'Preparación finalizada.' })
+            log(`Preparación de Minecraft finalizada para [${launchProject.name}].`)
         }
     })
+
+    if (!operation.accepted) return
+    try {
+        await operation.promise
+    } catch (err) {
+        const message = err?.message || formatMicrosoftError(err)
+        log(`No se pudo preparar el inicio de Minecraft: ${message}`)
+        sendToRenderer('launch-state', { preparing: false, running: false, projectId: launchProject.id, message: `No se pudo iniciar: ${summarizeError(message)}`, error: true })
+        sendToRenderer('game-state', false)
+    }
 })
 
 ipcMain.on('kill-instance', () => {
@@ -4819,42 +4851,86 @@ ipcMain.on('open-instance-folder', async (event, data = {}) => {
     }
 })
 
-ipcMain.on('delete-instance', (event, data = {}) => {
-    const project = cachedServerList.find((server) => server.id === data.serverId) || currentProject
+ipcMain.handle('delete-instance', async (event, data = {}) => {
+    const requestedId = String(data.serverId || '')
+    const project = requestedId ? cachedServerList.find((server) => server.id === requestedId) : currentProject
     if (!project) {
         log('Selecciona una instancia antes de eliminarla.')
-        return
+        return { ok: false, code: 'INSTANCE_NOT_FOUND', message: 'Selecciona una instancia antes de eliminarla.' }
     }
-    if (installInProgress) {
-        log('No se puede eliminar una instancia mientras se esta instalando.')
-        return
-    }
-    if (minecraftProcess) {
-        log('Cierra Minecraft antes de eliminar la instancia.')
-        return
+    if (instanceDeleteInProgress) return { ok: false, code: 'DELETE_IN_PROGRESS', message: 'Ya se está eliminando una instancia.' }
+    const busy = getInstanceBusyResult({ installInProgress, launchInProgress: launchOperation.active, minecraftProcess })
+    if (busy) {
+        log(`Instancia ocupada; borrado rechazado para [${project.name}]: ${busy.code}.`)
+        return busy
     }
 
     const instancePath = getInstanceBasePath(project)
-    if (!fs.existsSync(instancePath)) {
-        log(`La instancia [${project.name}] no tiene archivos locales.`)
+    log(`Borrado de instancia iniciado: [${project.name}].`)
+    instanceDeleteInProgress = true
+    try {
+        const result = await deleteDirectorySafely(instancePath)
+        if (!result.ok) {
+            log(`Borrado de instancia fallido para [${project.name}] tras agotar los reintentos: ${result.errorCode || result.code}.`)
+            return result
+        }
+        if (fs.existsSync(instancePath)) {
+            log(`Borrado incompleto para [${project.name}]: la carpeta sigue presente.`)
+            return { ok: false, code: 'INSTANCE_IN_USE', message: 'La carpeta todavía está siendo utilizada. Inténtalo otra vez.' }
+        }
         ownerOverrideSessions.delete(project.id)
         if (currentProject?.id === project.id) currentProject = null
         refreshCombinedCatalog()
-        event.reply('instance-deleted', { project, ...getInstanceState(project) })
-        return
+        log(`Instancia local eliminada: ${project.name}.`)
+        const payload = { project, ...getInstanceState(project) }
+        sendToRenderer('instance-deleted', payload)
+        return { ok: true, data: payload }
+    } finally {
+        instanceDeleteInProgress = false
     }
-
-    fs.rmSync(instancePath, { recursive: true, force: true })
-    ownerOverrideSessions.delete(project.id)
-    if (currentProject?.id === project.id) currentProject = null
-    refreshCombinedCatalog()
-    log(`Instancia local eliminada: ${project.name}.`)
-    event.reply('instance-deleted', { project, ...getInstanceState(project) })
 })
 
 
 ipcMain.on('request-diagnostic-report', async () => {
     sendToRenderer('diagnostic-report', await buildDiagnosticReport(currentProject))
+})
+
+ipcMain.handle('prepare-support-report', async (event, input = {}) => {
+    try {
+        return { ok: true, report: await prepareSupportReport(input, currentProject) }
+    } catch (error) {
+        return { ok: false, code: 'INVALID_REPORT', message: summarizeError(error) }
+    }
+})
+
+ipcMain.handle('send-support-report', async (event, input = {}) => {
+    const reportId = String(input.reportId || '')
+    const report = preparedSupportReports.get(reportId)
+    if (input.confirmed !== true || !report) return { ok: false, code: 'PREVIEW_REQUIRED', message: 'Revisa y confirma la vista previa antes de enviar.' }
+    if (supportReportInFlight) return { ok: false, code: 'REPORT_IN_PROGRESS', message: 'Ya se está enviando un reporte.' }
+    const cooldownRemaining = SUPPORT_REPORT_COOLDOWN_MS - (Date.now() - lastSupportReportAt)
+    if (cooldownRemaining > 0) return { ok: false, code: 'REPORT_COOLDOWN', message: `Espera ${Math.ceil(cooldownRemaining / 1000)} segundos antes de enviar otro reporte.` }
+
+    supportReportInFlight = true
+    log(`Envío de reporte de soporte iniciado: ${reportId}.`)
+    try {
+        const response = await axios.post(FORMSPREE_SUPPORT_URL, report.payload, {
+            timeout: 12000,
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+            maxContentLength: 64 * 1024,
+            maxBodyLength: 64 * 1024,
+            validateStatus: (status) => status >= 200 && status < 300
+        })
+        lastSupportReportAt = Date.now()
+        preparedSupportReports.delete(reportId)
+        log(`Reporte de soporte enviado correctamente: ${reportId}.`)
+        return { ok: true, reportId, status: response.status }
+    } catch (error) {
+        log(`No se pudo enviar el reporte de soporte ${reportId}: ${summarizeError(error)}.`)
+        return { ok: false, code: 'REPORT_SEND_FAILED', message: 'No se pudo enviar el reporte. Puedes copiarlo y enviarlo manualmente.' }
+    } finally {
+        supportReportInFlight = false
+    }
 })
 
 ipcMain.on('request-backend-readiness', async () => {

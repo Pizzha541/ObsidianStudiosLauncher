@@ -13,6 +13,7 @@ const newsScreenshotPath = path.join(outputDir, 'news-qa.png')
 const reportPath = path.join(outputDir, 'instances-qa.json')
 const content = JSON.parse(fs.readFileSync(path.join(root, 'content', 'launcher-content.json'), 'utf8'))
 const supportFixture = '**Obsidian Studios Launcher — Soporte**\n\n💻 **PC:** Windows 11\n⚙️ **CPU:** AMD Ryzen\n🎮 **GPU:** NVIDIA\n🧠 **RAM:** 16 GB\n☕ **Java:** Java 21\n📦 **Minecraft:** v1.21.8\n🟡 **Estado:** Hay elementos por revisar\n⚠️ **Problema:** Acceso privado pendiente'
+let supportSendCount = 0
 
 app.commandLine.appendSwitch('disable-gpu')
 
@@ -23,6 +24,8 @@ ipcMain.handle('copy-text', (event, payload = {}) => {
     return { ok: clipboard.readText() === text, characters: text.length }
 })
 ipcMain.handle('refresh-catalog-now', () => ({ ok: true, source: 'github-raw', projects: content.projects.length, news: content.news.length, refreshedAt: new Date().toISOString() }))
+ipcMain.handle('prepare-support-report', (event, payload = {}) => ({ ok: true, report: { reportId: 'QA-REPORT', createdAt: new Date().toISOString(), includeTechnical: payload.includeTechnical === true, preview: `Nuevo reporte del Launcher\n\nProblema\n${payload.description}\n\nIdentificación\nReporte: QA-REPORT` } }))
+ipcMain.handle('send-support-report', async () => { supportSendCount += 1; await new Promise((resolve) => setTimeout(resolve, 40)); return { ok: false, code: 'REPORT_SEND_FAILED', message: 'No se pudo enviar el reporte. Puedes copiarlo y enviarlo manualmente.' } })
 
 app.whenReady().then(async () => {
     const previousClipboard = clipboard.readText()
@@ -56,12 +59,20 @@ app.whenReady().then(async () => {
         isInstalled: index === 0,
         isUpdateAvailable: index === 1
     }))
+    while (projects.length < 3 && projects[0]) {
+        const index = projects.length
+        projects.push({ ...projects[0], id: `visual-fixture-${index}`, name: `Instancia visual ${index + 1}`, featured: false, isInstalled: false, isUpdateAvailable: index === 1 })
+    }
+    if (projects[1] && !projects.some((project) => project.requires_code)) {
+        projects[1] = { ...projects[1], access: { type: 'hybrid', requires_code: true, role_id: 'qa-role' }, access_type: 'hybrid', requires_code: true, discord_role_id: 'qa-role' }
+    }
     const news = content.news.map((item) => ({
         ...item,
         date: item.publish_at,
         body: item.content,
         label: item.type
     }))
+    while (news.length < 2 && news[0]) news.push({ ...news[0], id: `visual-news-${news.length}`, title: 'Noticia visual secundaria', featured: false })
     win.webContents.send('all-servers-info', projects)
     win.webContents.send('content-news', news)
     win.webContents.send('launcher-version', { version: '1.1.01', technical_version: '1.1.1' })
@@ -433,14 +444,49 @@ app.whenReady().then(async () => {
             backendRows: document.querySelectorAll('#backend-readiness-grid .backend-readiness-row').length,
             backendState: document.getElementById('backend-readiness-badge')?.dataset.state,
             backendTitle: document.getElementById('backend-readiness-title')?.textContent,
+            supportForm: Boolean(document.getElementById('support-problem')),
+            supportPreviewButton: Boolean(document.getElementById('support-preview-button')),
             initiallyCompact,
             diagnosticExpanded: diagnosticCard?.classList.contains('expanded') === true,
             backendExpanded: backendCard?.classList.contains('expanded') === true
         };
     })()`)
-    if (diagnosticLayout.rows !== 8 || diagnosticLayout.icons !== 8 || !diagnosticLayout.consoleButton || diagnosticLayout.backendRows !== 5 || diagnosticLayout.backendState !== 'online' || !diagnosticLayout.backendTitle.includes('conectados') || !diagnosticLayout.initiallyCompact || !diagnosticLayout.diagnosticExpanded || !diagnosticLayout.backendExpanded) {
+    if (diagnosticLayout.rows !== 8 || diagnosticLayout.icons !== 8 || !diagnosticLayout.consoleButton || !diagnosticLayout.supportForm || !diagnosticLayout.supportPreviewButton || diagnosticLayout.backendRows !== 5 || diagnosticLayout.backendState !== 'online' || !diagnosticLayout.backendTitle.includes('conectados') || !diagnosticLayout.initiallyCompact || !diagnosticLayout.diagnosticExpanded || !diagnosticLayout.backendExpanded) {
         throw new Error(`Fallo visual del diagnóstico: ${JSON.stringify(diagnosticLayout)}`)
     }
+    const supportFlow = await win.webContents.executeJavaScript(`(async () => {
+        const input = document.getElementById('support-problem');
+        input.value = 'La carpeta siguió ocupada al eliminar la instancia.';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('support-include-technical').checked = true;
+        await window.previewSupportReport();
+        const beforeConfirm = document.getElementById('support-confirm-send').disabled;
+        document.getElementById('support-confirm-checkbox').checked = true;
+        window.updateSupportConfirmation();
+        const afterConfirm = document.getElementById('support-confirm-send').disabled;
+        const first = window.sendSupportReport();
+        const second = window.sendSupportReport();
+        await Promise.all([first, second]);
+        return {
+            modalOpen: document.getElementById('support-preview-modal').classList.contains('open'),
+            previewVisible: document.getElementById('support-preview-text').textContent.includes('QA-REPORT'),
+            beforeConfirm,
+            afterConfirm,
+            failurePreserved: document.getElementById('support-report-state').textContent.includes('copiarlo')
+        };
+    })()`)
+    if (!supportFlow.modalOpen || !supportFlow.previewVisible || !supportFlow.beforeConfirm || supportFlow.afterConfirm || !supportFlow.failurePreserved || supportSendCount !== 1) throw new Error(`Fallo del flujo seguro de soporte: ${JSON.stringify({ supportFlow, supportSendCount })}`)
+    await win.webContents.executeJavaScript(`window.closeSupportPreview()`)
+    win.webContents.send('access-granted', { project: projects[0], isInstalled: true, isUpdateAvailable: false })
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    win.webContents.send('launch-state', { preparing: true, running: false, message: 'Preparando Minecraft y descargando assets' })
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    const launchPreparingLayout = await win.webContents.executeJavaScript(`(() => { const deleteButton = document.querySelector('.btn.delete-instance'); return { playDisabled: document.querySelector('.btn.play')?.disabled, installDisabled: document.querySelector('.btn.install')?.disabled, deleteBlocked: !deleteButton || deleteButton.disabled, status: document.getElementById('launch-status-text')?.textContent }; })()`)
+    if (!launchPreparingLayout.playDisabled || !launchPreparingLayout.installDisabled || !launchPreparingLayout.deleteBlocked || !launchPreparingLayout.status.includes('Preparando')) throw new Error(`Fallo del bloqueo durante preparación: ${JSON.stringify(launchPreparingLayout)}`)
+    win.webContents.send('launch-state', { preparing: false, running: false, message: 'No se pudo iniciar.', error: true })
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    const launchRecovery = await win.webContents.executeJavaScript(`(() => ({ playEnabled: document.querySelector('.btn.play')?.disabled === false, status: document.getElementById('launch-status-text')?.textContent }))()`)
+    if (!launchRecovery.playEnabled || !launchRecovery.status.includes('No se pudo iniciar')) throw new Error(`Fallo al recuperar botones después de error: ${JSON.stringify(launchRecovery)}`)
     const settingsTranslation = await win.webContents.executeJavaScript(`(() => {
         window.setLanguage('es');
         const spanish = {
@@ -493,7 +539,7 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 250))
     const settingsImage = await win.webContents.capturePage()
     fs.writeFileSync(settingsScreenshotPath, settingsImage.toPNG())
-    const report = { ...layout, catalogRefresh, privateAccessLayout, orphanLayout, adminRemovedLayout, actionButtons: { ...actionButtons, installingLabel, stopState, playState }, filterLayout, compactLayout, interactions, newsExperience, socialLayout, diagnosticLayout, settingsTranslation, updateModal, clipboardTest: { copied: clipboardTest.copied, markdown: clipboardTest.markdown, emoji: clipboardTest.emoji, compact: clipboardTest.compact }, screenshot: screenshotPath, filtersScreenshot: filtersScreenshotPath, compactScreenshot: compactScreenshotPath, newsScreenshot: newsScreenshotPath, socialScreenshot: socialScreenshotPath, settingsScreenshot: settingsScreenshotPath }
+    const report = { ...layout, catalogRefresh, privateAccessLayout, orphanLayout, adminRemovedLayout, actionButtons: { ...actionButtons, installingLabel, stopState, playState }, filterLayout, compactLayout, interactions, newsExperience, socialLayout, diagnosticLayout, supportFlow, launchPreparingLayout, launchRecovery, settingsTranslation, updateModal, clipboardTest: { copied: clipboardTest.copied, markdown: clipboardTest.markdown, emoji: clipboardTest.emoji, compact: clipboardTest.compact }, screenshot: screenshotPath, filtersScreenshot: filtersScreenshotPath, compactScreenshot: compactScreenshotPath, newsScreenshot: newsScreenshotPath, socialScreenshot: socialScreenshotPath, settingsScreenshot: settingsScreenshotPath }
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2))
     console.log(JSON.stringify(report, null, 2))
     win.destroy()

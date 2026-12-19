@@ -10,7 +10,6 @@ const SEND_CHANNELS = new Set([
     'clear-cache',
     'close-app',
     'create-local-instance',
-    'delete-instance',
     'delete-instance-content-file',
     'delete-local-content-file',
     'delete-local-instance',
@@ -82,6 +81,7 @@ const RECEIVE_CHANNELS = new Set([
     'download-center-update',
     'game-state',
     'install-state',
+    'launch-state',
     'instance-assets-added',
     'instance-content-info',
     'instance-deleted',
@@ -121,8 +121,11 @@ const RECEIVE_CHANNELS = new Set([
 
 const INVOKE_CHANNELS = new Set([
     'copy-text',
+    'delete-instance',
     'owner-override',
-    'refresh-catalog-now'
+    'prepare-support-report',
+    'refresh-catalog-now',
+    'send-support-report'
 ])
 
 function assertAllowed(channels, channel) {
