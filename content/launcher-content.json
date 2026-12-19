@@ -4,7 +4,7 @@
     "message": "",
     "title": "Obsidian Studios"
   },
-  "generated_at": "2026-12-17T22:46:41.910825900+00:00",
+  "generated_at": "2026-12-19T07:16:49.053553400+00:00",
   "news": [
     {
       "action": null,
@@ -23,6 +23,32 @@
       "version": ""
     }
   ],
-  "projects": [],
+  "projects": [
+    {
+      "access": {
+        "guild_id": "",
+        "requires_code": false,
+        "role_id": "",
+        "type": "public"
+      },
+      "changelog": [],
+      "description": "Prueba modpack 2",
+      "featured": false,
+      "file": {
+        "sha256": "04216a5eed36c3ee05a078bddeb5216dc72b26b45c9f6f9644c3bd70bc79f64d",
+        "size": 161537764,
+        "type": "mrpack",
+        "url": "https://github.com/Pizzha541/testmodpack/releases/download/hardcore-leif-y-sebastian-v1.0.0/hardcore.leif.y.sebastian.1.0.0.mrpack"
+      },
+      "id": "hardcore-leif-y-sebastian",
+      "image": "https://p.novaskin.me/4959195412824064.png?class=thumbnail",
+      "loader": "fabric",
+      "loader_version": "0.20.1",
+      "minecraft_version": "26.3",
+      "name": "hardcore leif y sebastian",
+      "project_version": "1.0.0",
+      "trailer_url": ""
+    }
+  ],
   "schema_version": 1
 }
