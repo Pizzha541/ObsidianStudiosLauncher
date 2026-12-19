@@ -41,6 +41,33 @@ function normalizeAccessMethod(value = '') {
     return method || 'entitlement'
 }
 
+function validateProjectAccessResult(project = {}, result = {}) {
+    if (result?.granted !== true) return { valid: false, reason: result?.reason || 'access_denied' }
+    const type = normalizeAccessType(project)
+    const method = normalizeAccessMethod(result.method)
+    if (['admin', 'admin_role', 'owner', 'owner_override'].includes(String(result.method || '').trim().toLowerCase())) {
+        return { valid: false, reason: 'project_role_required' }
+    }
+    if (['role', 'discord_role'].includes(type) && method !== 'discord_role') {
+        return { valid: false, reason: 'project_role_required' }
+    }
+    if (type === 'code' && method !== 'code') {
+        return { valid: false, reason: 'project_code_required' }
+    }
+    if (type === 'hybrid' && !['discord_role', 'code'].includes(method)) {
+        return { valid: false, reason: 'project_access_required' }
+    }
+    const confirmedGuildId = String(result.guildId || result.guild_id || result.entitlement?.guildId || result.entitlement?.guild_id || '')
+    const confirmedRoleId = String(result.roleId || result.role_id || result.entitlement?.roleId || result.entitlement?.role_id || '')
+    if (confirmedGuildId && project.discord_guild_id && confirmedGuildId !== String(project.discord_guild_id)) {
+        return { valid: false, reason: 'project_guild_mismatch' }
+    }
+    if (confirmedRoleId && project.discord_role_id && confirmedRoleId !== String(project.discord_role_id)) {
+        return { valid: false, reason: 'project_role_mismatch' }
+    }
+    return { valid: true, method }
+}
+
 function createProjectAccessStore({ ttlMs = 10 * 60 * 1000, now = () => Date.now() } = {}) {
     const grants = new Map()
 
@@ -98,5 +125,6 @@ module.exports = {
     createProjectAccessStore,
     isProtectedProject,
     normalizeAccessMethod,
-    normalizeAccessType
+    normalizeAccessType,
+    validateProjectAccessResult
 }

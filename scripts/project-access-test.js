@@ -2,7 +2,8 @@ const assert = require('assert')
 const {
     accessPolicyFingerprint,
     createProjectAccessStore,
-    isProtectedProject
+    isProtectedProject,
+    validateProjectAccessResult
 } = require('../src/main/project-access')
 
 const publicProject = { id: 'pack', access_type: 'public', project_version: '1.0.0' }
@@ -16,6 +17,10 @@ const roleProject = {
 
 assert.equal(isProtectedProject(publicProject), false)
 assert.equal(isProtectedProject(roleProject), true)
+assert.deepEqual(validateProjectAccessResult(roleProject, { granted: true, method: 'admin_role' }), { valid: false, reason: 'project_role_required' }, 'el rol administrativo no debe desbloquear modpacks')
+assert.equal(validateProjectAccessResult(roleProject, { granted: true, method: 'role' }).valid, true, 'el rol específico confirmado por el backend sí debe funcionar')
+assert.equal(validateProjectAccessResult(roleProject, { granted: true, method: 'code' }).valid, false, 'una clave no sustituye un proyecto configurado solo por rol')
+assert.equal(validateProjectAccessResult(roleProject, { granted: true, method: 'role', roleId: '999999999999999999' }).valid, false, 'si el backend informa el rol, debe coincidir exactamente')
 assert.notEqual(accessPolicyFingerprint(publicProject), accessPolicyFingerprint(roleProject), 'cambiar de público a rol debe cambiar la política')
 
 let time = 1000

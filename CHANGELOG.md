@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.08 (internamente 1.1.8) - 2026-12-19
+
+- Corregido un bypass por el que el rol administrativo podía conceder acceso universal a modpacks privados.
+- Los proyectos configurados por rol ahora aceptan únicamente la confirmación del rol específico del proyecto.
+- Si OBSIDIAN BOT devuelve IDs de servidor o rol, el Launcher exige que coincidan exactamente con el catálogo vigente.
+
 ## 1.1.07 (internamente 1.1.7) - 2026-12-19
 
 - Los accesos por rol se vuelven a comprobar antes de instalar, actualizar o jugar; cambiar el rol, servidor o versión invalida permisos anteriores.

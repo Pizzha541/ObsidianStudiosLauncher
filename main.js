@@ -24,7 +24,7 @@ const { applyKnownModSoundSettings, applyMinecraftOptionsFile, normalizeMinecraf
 const { getSafeRamGB, readLauncherPreferences, saveLauncherPreferences } = require('./src/main/launcher-preferences')
 const { formatDisplayVersion, releaseNotesToChangelog } = require('./src/main/launcher-update')
 const { createExclusiveOperation, deleteDirectorySafely, getInstanceBusyResult } = require('./src/main/operation-guard')
-const { accessPolicyFingerprint, createProjectAccessStore, isProtectedProject } = require('./src/main/project-access')
+const { accessPolicyFingerprint, createProjectAccessStore, isProtectedProject, validateProjectAccessResult } = require('./src/main/project-access')
 const { buildSupportReport } = require('./src/main/support-report')
 
 let win
@@ -70,7 +70,7 @@ let backendIdentity = null
 let backendAuthPromise = null
 
 const DISCORD_CLIENT_ID = '1381170351630848070'
-const DISPLAY_VERSION = '1.1.07'
+const DISPLAY_VERSION = '1.1.08'
 const LAUNCHER_UPDATE_URL = 'https://gist.githubusercontent.com/Pizzha541/32889023a7d8f63c93130e44197ffe6d/raw'
 const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/Pizzha541/ObsidianStudiosLauncher/releases/latest'
 const MINECRAFT_PROFILE_URL = 'https://api.minecraftservices.com/minecraft/profile'
@@ -1875,13 +1875,16 @@ async function requireFreshProjectAccess(project, purpose = 'action') {
     if (projectAccessStore.canReuseWithoutBackend(latestProject)) return latestProject
 
     const result = await checkProjectAccessWithBackend(latestProject, '', purpose)
-    if (!result?.granted) {
+    const validation = validateProjectAccessResult(latestProject, result)
+    if (!validation.valid) {
         projectAccessStore.invalidate(latestProject.id)
-        const denied = new Error(result?.message || 'OBSIDIAN BOT no confirmó que tu cuenta tenga acceso a esta instancia.')
-        denied.code = result?.reason || 'access_denied'
+        const denied = new Error(validation.reason === 'project_role_required'
+            ? 'Necesitas el rol específico de este modpack. El acceso administrativo no concede acceso a proyectos.'
+            : result?.message || 'OBSIDIAN BOT no confirmó que tu cuenta tenga acceso a esta instancia.')
+        denied.code = validation.reason
         throw denied
     }
-    projectAccessStore.remember(latestProject, result.method || 'entitlement')
+    projectAccessStore.remember(latestProject, validation.method)
     return latestProject
 }
 
@@ -4033,12 +4036,13 @@ ipcMain.on('recheck-discord-access', async (event, data = {}) => {
     try {
         const result = await checkProjectAccessWithBackend(project)
         if (requestId && requestId !== latestAccessRequestId) return
-        if (!result.granted) {
+        const validation = validateProjectAccessResult(project, result)
+        if (!validation.valid) {
             projectAccessStore.invalidate(project.id)
-            event.reply('access-denied', { ...responseMeta, code: result.reason || 'access_denied', message: result.message || 'OBSIDIAN BOT no confirmó el acceso a esta instancia.' })
+            event.reply('access-denied', { ...responseMeta, code: validation.reason, message: validation.reason === 'project_role_required' ? 'Necesitas el rol específico de este modpack.' : result.message || 'OBSIDIAN BOT no confirmó el acceso a esta instancia.' })
             return
         }
-        projectAccessStore.remember(project, result.method || 'entitlement')
+        projectAccessStore.remember(project, validation.method)
         currentProject = project
         event.reply('access-granted', { project, ...getInstanceState(project), accessMethod: result.method || 'entitlement', ...responseMeta })
     } catch (error) {
@@ -4075,12 +4079,13 @@ ipcMain.on('request-server-access', async (event, data = {}) => {
     try {
         const result = await checkProjectAccessWithBackend(project, password)
         if (requestId && requestId !== latestAccessRequestId) return
-        if (!result.granted) {
+        const validation = validateProjectAccessResult(project, result)
+        if (!validation.valid) {
             projectAccessStore.invalidate(project.id)
-            event.reply('access-denied', { ...responseMeta, code: result.reason || 'access_denied', message: result.message || 'Tu cuenta no tiene acceso a esta instancia.' })
+            event.reply('access-denied', { ...responseMeta, code: validation.reason, message: validation.reason === 'project_role_required' ? 'Necesitas el rol específico de este modpack.' : result.message || 'Tu cuenta no tiene acceso a esta instancia.' })
             return
         }
-        projectAccessStore.remember(project, result.method || 'entitlement')
+        projectAccessStore.remember(project, validation.method)
         currentProject = project
         const instanceState = getInstanceState(project)
         log(`Acceso a [${project.name}] autorizado por OBSIDIAN BOT mediante ${result.method || 'entitlement'}.`)
