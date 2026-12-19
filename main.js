@@ -24,6 +24,7 @@ const { applyKnownModSoundSettings, applyMinecraftOptionsFile, normalizeMinecraf
 const { getSafeRamGB, readLauncherPreferences, saveLauncherPreferences } = require('./src/main/launcher-preferences')
 const { formatDisplayVersion, releaseNotesToChangelog } = require('./src/main/launcher-update')
 const { createExclusiveOperation, deleteDirectorySafely, getInstanceBusyResult } = require('./src/main/operation-guard')
+const { accessPolicyFingerprint, createProjectAccessStore, isProtectedProject } = require('./src/main/project-access')
 const { buildSupportReport } = require('./src/main/support-report')
 
 let win
@@ -33,6 +34,7 @@ const launchOperation = createExclusiveOperation()
 let activePlaySession = null
 let latestAccessRequestId = 0
 const ownerOverrideSessions = new Map()
+const projectAccessStore = createProjectAccessStore()
 const OWNER_OVERRIDE_TTL_MS = 15 * 60 * 1000
 const FORMSPREE_SUPPORT_URL = 'https://formspree.io/f/xjyrelpa'
 const SUPPORT_REPORT_COOLDOWN_MS = 60 * 1000
@@ -68,7 +70,7 @@ let backendIdentity = null
 let backendAuthPromise = null
 
 const DISCORD_CLIENT_ID = '1381170351630848070'
-const DISPLAY_VERSION = '1.1.06'
+const DISPLAY_VERSION = '1.1.07'
 const LAUNCHER_UPDATE_URL = 'https://gist.githubusercontent.com/Pizzha541/32889023a7d8f63c93130e44197ffe6d/raw'
 const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/Pizzha541/ObsidianStudiosLauncher/releases/latest'
 const MINECRAFT_PROFILE_URL = 'https://api.minecraftservices.com/minecraft/profile'
@@ -370,6 +372,16 @@ function finishDownloadActivity(message = 'Listo') {
     sendDownloadActivity({ phase: message, percent: 100, paused: false, cancellable: false })
     activeDownloadStream = null
     currentDownloadPaused = false
+}
+
+function createDownloadCancelledError() {
+    const error = new Error('Descarga e instalación canceladas por el usuario.')
+    error.code = 'DOWNLOAD_CANCELLED'
+    return error
+}
+
+function throwIfDownloadCancelled() {
+    if (currentDownloadCancelled) throw createDownloadCancelledError()
 }
 
 function parseVersionParts(version) {
@@ -1833,13 +1845,44 @@ function normalizeProject(project, index = 0, { trustedLocal = false } = {}) {
     return normalized
 }
 
-async function checkProjectAccessWithBackend(project, code = '') {
+async function checkProjectAccessWithBackend(project, code = '', purpose = 'select') {
     await ensureBackendSession()
     const backend = loadBackendConfig(BACKEND_CONFIG_FILE)
     return executeBackend(backend.routes.access_check, 'POST', {
         projectId: String(project?.id || '').slice(0, 64),
-        code: String(code || '').slice(0, 128)
+        code: String(code || '').slice(0, 128),
+        purpose: String(purpose || 'select').slice(0, 24),
+        policyFingerprint: accessPolicyFingerprint(project)
     }, { requestId: `access-${Date.now()}-${crypto.randomBytes(4).toString('hex')}` })
+}
+
+function getLatestCatalogProject(project) {
+    if (!project?.id) return null
+    return cachedServerList.find((candidate) => String(candidate?.id || '') === String(project.id)) || null
+}
+
+async function requireFreshProjectAccess(project, purpose = 'action') {
+    const latestProject = getLatestCatalogProject(project)
+    if (!latestProject) throw new Error('La instancia ya no está disponible en el catálogo. Actualiza el catálogo y vuelve a intentarlo.')
+    if (latestProject.orphaned) {
+        if (isOwnerOverrideUnlocked(latestProject.id)) return latestProject
+        throw new Error('Esta instancia fue retirada del catálogo y no puede instalarse ni iniciarse sin el desbloqueo de propietario.')
+    }
+    if (!isProtectedProject(latestProject)) {
+        projectAccessStore.invalidate(latestProject.id)
+        return latestProject
+    }
+    if (projectAccessStore.canReuseWithoutBackend(latestProject)) return latestProject
+
+    const result = await checkProjectAccessWithBackend(latestProject, '', purpose)
+    if (!result?.granted) {
+        projectAccessStore.invalidate(latestProject.id)
+        const denied = new Error(result?.message || 'OBSIDIAN BOT no confirmó que tu cuenta tenga acceso a esta instancia.')
+        denied.code = result?.reason || 'access_denied'
+        throw denied
+    }
+    projectAccessStore.remember(latestProject, result.method || 'entitlement')
+    return latestProject
 }
 
 function normalizeProjectList(rawProjects, options = {}) {
@@ -2021,9 +2064,12 @@ function readOrphanedInstalledInstances(knownProjects = []) {
 }
 
 function refreshCombinedCatalog() {
+    const previousProjects = cachedServerList
     const activeProjects = [...remoteServerList, ...localServerList]
     const orphanedProjects = readOrphanedInstalledInstances(activeProjects)
     cachedServerList = [...activeProjects, ...orphanedProjects]
+    projectAccessStore.invalidateChanged(previousProjects, cachedServerList)
+    if (currentProject?.id) currentProject = getLatestCatalogProject(currentProject)
     sendToRenderer('catalog-message', remoteCatalogMessage)
     sendToRenderer('content-news', remoteNewsList)
     sendToRenderer('content-status', { source: contentSource, projects: remoteServerList.length, news: remoteNewsList.length })
@@ -2207,6 +2253,7 @@ async function copyZipPackContents(zipPath, gamePath) {
     try {
         const archive = openValidatedZip(zipPath)
         await archive.extractAllToAsync(tempRoot, true, false)
+        throwIfDownloadCancelled()
         const topLevel = readDirEntries(tempRoot).filter((entry) => entry.name !== '__MACOSX')
         if (topLevel.length === 1 && topLevel[0].isDirectory()) {
             const candidate = path.join(tempRoot, topLevel[0].name)
@@ -2215,21 +2262,23 @@ async function copyZipPackContents(zipPath, gamePath) {
                 sourceRoot = candidate
             }
         }
-        const copyFiltered = (source, destination) => {
+        const copyFiltered = async (source, destination) => {
+            throwIfDownloadCancelled()
             const stat = fs.statSync(source)
             if (stat.isDirectory()) {
                 fs.mkdirSync(destination, { recursive: true })
                 for (const entry of readDirEntries(source)) {
                     if (entry.name === '__MACOSX') continue
-                    copyFiltered(path.join(source, entry.name), path.join(destination, entry.name))
+                    await copyFiltered(path.join(source, entry.name), path.join(destination, entry.name))
                 }
                 return
             }
             fs.mkdirSync(path.dirname(destination), { recursive: true })
-            fs.copyFileSync(source, destination)
+            await fs.promises.copyFile(source, destination)
             copied += 1
+            if (copied % 20 === 0) await new Promise((resolve) => setImmediate(resolve))
         }
-        copyFiltered(sourceRoot, gamePath)
+        await copyFiltered(sourceRoot, gamePath)
     } finally {
         try { fs.rmSync(tempRoot, { recursive: true, force: true }) } catch (err) {}
     }
@@ -2290,10 +2339,12 @@ async function ensureCommonFabricDependencies(gamePath, project) {
     if (!slugs.size) return
     log('Detectadas dependencias Fabric comunes faltantes: ' + [...slugs].join(', ') + '.')
     for (const slug of slugs) {
+        throwIfDownloadCancelled()
         try {
             const files = await installModrinthWithDependencies(project, slug, 'mod')
             log('Dependencia Fabric instalada desde Modrinth: ' + slug + ' (' + files.length + ' archivo(s)).')
         } catch (err) {
+            if (currentDownloadCancelled || err?.code === 'DOWNLOAD_CANCELLED') throw createDownloadCancelledError()
             log('No se pudo instalar automaticamente la dependencia ' + slug + ': ' + err.message)
         }
     }
@@ -2692,8 +2743,9 @@ async function verifyHashIfPresent(filePath, hashes = {}) {
 async function verifyProjectPackage(filePath, project) {
     if (!project || project.local) return true
     const expectedSize = Number(project.file_size || 0)
-    if (expectedSize && fs.statSync(filePath).size !== expectedSize) {
-        throw new Error(`El paquete de ${project.name} no coincide con el tamano publicado.`)
+    const actualSize = fs.statSync(filePath).size
+    if (expectedSize && actualSize !== expectedSize) {
+        log(`Aviso de tamaño para [${project.name}]: el catálogo indica ${expectedSize} bytes y se descargaron ${actualSize}. Se continuará porque el tamaño informativo puede variar.`)
     }
     if (project.file_sha256) {
         const valid = await verifyHashIfPresent(filePath, { sha256: project.file_sha256 })
@@ -2793,7 +2845,7 @@ async function downloadFile(url, dest, options = {}) {
                 }
 
                 if (currentDownloadCancelled) {
-                    callback(new Error('Descarga cancelada por el usuario.'))
+                    callback(createDownloadCancelledError())
                     return
                 }
 
@@ -2850,22 +2902,25 @@ async function downloadFile(url, dest, options = {}) {
         activeDownloadStream = null
         currentDownloadPaused = false
         try { fs.unlinkSync(dest) } catch (e) {}
+        if (currentDownloadCancelled || err?.code === 'DOWNLOAD_CANCELLED') throw createDownloadCancelledError()
         const status = err && err.response && err.response.status ? 'HTTP ' + err.response.status : ''
         const reason = [status, err && err.message ? err.message : String(err)].filter(Boolean).join(' - ')
         throw new Error('Fallo la descarga: ' + reason + '. URL: ' + cleanUrl)
     }
 }
 
-function copyMrpackFolder(zip, sourceFolder, gamePath) {
+async function copyMrpackFolder(zip, sourceFolder, gamePath) {
     const prefix = `${sourceFolder}/`
-    zip.getEntries()
-        .filter((entry) => !entry.isDirectory && entry.entryName.startsWith(prefix))
-        .forEach((entry) => {
-            const relativePath = entry.entryName.slice(prefix.length)
-            const dest = safeJoin(gamePath, relativePath)
-            fs.mkdirSync(path.dirname(dest), { recursive: true })
-            fs.writeFileSync(dest, entry.getData())
-        })
+    const entries = zip.getEntries().filter((entry) => !entry.isDirectory && entry.entryName.startsWith(prefix))
+    for (let index = 0; index < entries.length; index += 1) {
+        throwIfDownloadCancelled()
+        const entry = entries[index]
+        const relativePath = entry.entryName.slice(prefix.length)
+        const dest = safeJoin(gamePath, relativePath)
+        fs.mkdirSync(path.dirname(dest), { recursive: true })
+        await fs.promises.writeFile(dest, entry.getData())
+        if ((index + 1) % 20 === 0) await new Promise((resolve) => setImmediate(resolve))
+    }
 }
 
 async function downloadMrpackFiles(index, gamePath) {
@@ -2896,6 +2951,7 @@ async function downloadMrpackFiles(index, gamePath) {
     })
 
     for (const file of files) {
+        throwIfDownloadCancelled()
         done += 1
         if (file.env?.client === 'unsupported') continue
 
@@ -2927,7 +2983,7 @@ async function downloadMrpackFiles(index, gamePath) {
 
         log('Descargando mod ' + done + '/' + files.length + ': ' + path.basename(file.path))
         await downloadFile(downloadUrl, targetPath, {
-            minSize: file.fileSize || 1,
+            minSize: 1,
             downloadTitle: currentProject?.name || index.name || 'Modpack',
             phase: 'Descargando ' + path.basename(file.path),
             filesDone: done,
@@ -2987,6 +3043,7 @@ async function installMrpack(zipPath, gamePath, project) {
     if (!indexEntry) {
         log('Extrayendo paquete zip...')
         await zip.extractAllToAsync(gamePath, true, false)
+        throwIfDownloadCancelled()
         return {
             minecraftVersion: project.minecraft_version,
             loader: project.loader,
@@ -3000,8 +3057,8 @@ async function installMrpack(zipPath, gamePath, project) {
     const { loader, loaderVersion } = getLoaderFromDependencies(dependencies, project)
 
     log(`Procesando mrpack: Minecraft ${minecraftVersion}, ${loader} ${loaderVersion}`)
-    copyMrpackFolder(zip, 'overrides', gamePath)
-    copyMrpackFolder(zip, 'client-overrides', gamePath)
+    await copyMrpackFolder(zip, 'overrides', gamePath)
+    await copyMrpackFolder(zip, 'client-overrides', gamePath)
     await downloadMrpackFiles(index, gamePath)
 
     return { minecraftVersion, loader, loaderVersion }
@@ -3536,6 +3593,7 @@ async function downloadModrinthVersionFile(project, version, projectType = 'mod'
 }
 
 async function installModrinthWithDependencies(project, projectSlug, projectType = 'mod', seen = new Set()) {
+    throwIfDownloadCancelled()
     const key = String(projectSlug || '').toLowerCase()
     if (!key || seen.has(key)) return []
     seen.add(key)
@@ -3549,6 +3607,7 @@ async function installModrinthWithDependencies(project, projectSlug, projectType
             const dependencyFiles = await installModrinthWithDependencies(project, dependency.project_id, 'mod', seen)
             installed.push(...dependencyFiles)
         } catch (err) {
+            if (currentDownloadCancelled || err?.code === 'DOWNLOAD_CANCELLED') throw createDownloadCancelledError()
             log('No se pudo instalar una dependencia requerida de Modrinth: ' + err.message)
         }
     }
@@ -3965,8 +4024,8 @@ ipcMain.on('recheck-discord-access', async (event, data = {}) => {
         }
         return
     }
-    const protectedProject = Boolean(project.requires_code || project.discord_role_id || ['private', 'entitlement', 'role', 'discord_role', 'code', 'hybrid'].includes(String(project.access_type || '').toLowerCase()))
-    if (!protectedProject) {
+    if (!isProtectedProject(project)) {
+        projectAccessStore.invalidate(project.id)
         currentProject = project
         event.reply('access-granted', { project, ...getInstanceState(project), accessMethod: 'public', ...responseMeta })
         return
@@ -3975,9 +4034,11 @@ ipcMain.on('recheck-discord-access', async (event, data = {}) => {
         const result = await checkProjectAccessWithBackend(project)
         if (requestId && requestId !== latestAccessRequestId) return
         if (!result.granted) {
+            projectAccessStore.invalidate(project.id)
             event.reply('access-denied', { ...responseMeta, code: result.reason || 'access_denied', message: result.message || 'OBSIDIAN BOT no confirmó el acceso a esta instancia.' })
             return
         }
+        projectAccessStore.remember(project, result.method || 'entitlement')
         currentProject = project
         event.reply('access-granted', { project, ...getInstanceState(project), accessMethod: result.method || 'entitlement', ...responseMeta })
     } catch (error) {
@@ -4004,8 +4065,8 @@ ipcMain.on('request-server-access', async (event, data = {}) => {
         return
     }
 
-    const protectedProject = Boolean(project.requires_code || project.discord_role_id || ['private', 'entitlement', 'role', 'discord_role', 'code', 'hybrid'].includes(String(project.access_type || '').toLowerCase()))
-    if (!protectedProject) {
+    if (!isProtectedProject(project)) {
+        projectAccessStore.invalidate(project.id)
         currentProject = project
         event.reply('access-granted', { project, ...getInstanceState(project), accessMethod: 'public', ...responseMeta })
         return
@@ -4015,9 +4076,11 @@ ipcMain.on('request-server-access', async (event, data = {}) => {
         const result = await checkProjectAccessWithBackend(project, password)
         if (requestId && requestId !== latestAccessRequestId) return
         if (!result.granted) {
+            projectAccessStore.invalidate(project.id)
             event.reply('access-denied', { ...responseMeta, code: result.reason || 'access_denied', message: result.message || 'Tu cuenta no tiene acceso a esta instancia.' })
             return
         }
+        projectAccessStore.remember(project, result.method || 'entitlement')
         currentProject = project
         const instanceState = getInstanceState(project)
         log(`Acceso a [${project.name}] autorizado por OBSIDIAN BOT mediante ${result.method || 'entitlement'}.`)
@@ -4533,35 +4596,47 @@ ipcMain.on('install-pack', async () => {
         return
     }
 
-    const basePath = getInstanceBasePath(currentProject)
-    const gamePath = path.join(basePath, 'game')
-    const localPackPath = currentProject.local_pack_path || ''
-    const packageExt = localPackPath ? getPackExtension(localPackPath) : (currentProject.file_type || (currentProject.modpack_url?.toLowerCase().includes('.mrpack') ? 'mrpack' : 'zip'))
-    const zipPath = path.join(basePath, `modpack.${packageExt || 'zip'}`)
+    installInProgress = true
+    currentDownloadCancelled = false
+    let installProject = null
+    let installAccessConfirmed = false
     let contentTransaction = null
+    let installBasePath = ''
+    let installZipPath = ''
+    let installationWasPresent = false
 
     try {
-        const isEmptyLocalProject = currentProject.local && currentProject.local_pack_type === 'created' && !localPackPath && !currentProject.modpack_url
-        if (!currentProject.modpack_url && !localPackPath && !isEmptyLocalProject) {
+        installProject = await requireFreshProjectAccess(currentProject, 'install')
+        installAccessConfirmed = true
+        currentProject = installProject
+        const basePath = getInstanceBasePath(installProject)
+        installBasePath = basePath
+        installationWasPresent = getInstanceState(installProject).isInstalled
+        const gamePath = path.join(basePath, 'game')
+        const localPackPath = installProject.local_pack_path || ''
+        const packageExt = localPackPath ? getPackExtension(localPackPath) : (installProject.file_type || (installProject.modpack_url?.toLowerCase().includes('.mrpack') ? 'mrpack' : 'zip'))
+        const zipPath = path.join(basePath, `modpack.${packageExt || 'zip'}`)
+        installZipPath = zipPath
+        const isEmptyLocalProject = installProject.local && installProject.local_pack_type === 'created' && !localPackPath && !installProject.modpack_url
+        if (!installProject.modpack_url && !localPackPath && !isEmptyLocalProject) {
             throw new Error('Este proyecto no tiene URL ni archivo local de modpack configurado.')
         }
         if (localPackPath && packageExt !== 'mrpack') {
             throw new Error('Las importaciones locales solo aceptan modpacks .mrpack.')
         }
-        if (currentProject.requires_curseforge_api) {
+        if (installProject.requires_curseforge_api) {
             throw new Error('Este ZIP parece ser un export de CurseForge con manifest.json y no incluye los mods. Sin CurseForge API no puedo descargar esas dependencias; exportalo con la carpeta mods completa o usa un ZIP con mods incluidos.')
         }
         if (localPackPath && !fs.existsSync(localPackPath)) {
             throw new Error('No se encontro el archivo local del modpack. Importalo de nuevo o mueve el archivo a una ruta disponible.')
         }
 
-        installInProgress = true
-        currentDownloadCancelled = false
         currentDownloadPaused = false
         sendToRenderer('install-state', true)
-        sendDownloadActivity({ title: currentProject.name, phase: 'Preparando instalacion', percent: 0, filesDone: 0, filesTotal: 0 })
-        log(`Preparando entorno local para ${currentProject.name}...`)
+        sendDownloadActivity({ title: installProject.name, phase: 'Preparando instalacion', percent: 0, filesDone: 0, filesTotal: 0 })
+        log(`Preparando entorno local para ${installProject.name}...`)
         if (!fs.existsSync(gamePath)) fs.mkdirSync(gamePath, { recursive: true })
+        throwIfDownloadCancelled()
         if (!isEmptyLocalProject && fs.existsSync(zipPath)) {
             try { fs.unlinkSync(zipPath) } catch (e) {}
         }
@@ -4574,94 +4649,113 @@ ipcMain.on('install-pack', async () => {
             }
             setProgress(30)
             installInfo = {
-                minecraftVersion: currentProject.minecraft_version,
-                loader: currentProject.loader || 'vanilla',
-                loaderVersion: currentProject.loader_version || currentProject.fabric_version || ''
+                minecraftVersion: installProject.minecraft_version,
+                loader: installProject.loader || 'vanilla',
+                loaderVersion: installProject.loader_version || installProject.fabric_version || ''
             }
         } else {
             if (localPackPath) {
                 log('Copiando paquete local seleccionado...')
                 setProgress(12)
-                fs.copyFileSync(localPackPath, zipPath)
+                await fs.promises.copyFile(localPackPath, zipPath)
+                throwIfDownloadCancelled()
                 setProgress(30)
             } else {
                 log('Descargando paquete de mods desde servidor seguro...')
                 setProgress(5)
 
-                const cacheEntry = getModpackCacheEntry(currentProject, packageExt || 'zip')
+                const cacheEntry = getModpackCacheEntry(installProject, packageExt || 'zip')
                 const cachedPackage = getCachedPackageInfo(cacheEntry, 1000)
                 if (cachedPackage) {
-                    log('Cache del paquete: usando archivo ya disponible para ' + currentProject.name + '.')
-                    sendDownloadActivity({ title: currentProject.name, phase: 'Usando cache del paquete', percent: 28, downloaded: cachedPackage.size, total: cachedPackage.size, eta: '00:00' })
-                    fs.copyFileSync(cachedPackage.path, zipPath)
+                    log('Cache del paquete: usando archivo ya disponible para ' + installProject.name + '.')
+                    sendDownloadActivity({ title: installProject.name, phase: 'Usando cache del paquete', percent: 28, downloaded: cachedPackage.size, total: cachedPackage.size, eta: '00:00' })
+                    await fs.promises.copyFile(cachedPackage.path, zipPath)
+                    throwIfDownloadCancelled()
                     setProgress(30)
                 } else {
-                    await downloadFile(currentProject.modpack_url, cacheEntry.file, {
+                    await downloadFile(installProject.modpack_url, cacheEntry.file, {
                         expectZip: true,
                         minSize: 1000,
                         progressStart: 5,
                         progressEnd: 30,
-                        downloadTitle: currentProject.name,
+                        downloadTitle: installProject.name,
                         phase: 'Descargando paquete principal'
                     })
-                    saveCachedPackageInfo(cacheEntry, currentProject, currentProject.modpack_url)
-                    fs.copyFileSync(cacheEntry.file, zipPath)
+                    saveCachedPackageInfo(cacheEntry, installProject, installProject.modpack_url)
+                    await fs.promises.copyFile(cacheEntry.file, zipPath)
+                    throwIfDownloadCancelled()
                 }
             }
 
-            await verifyProjectPackage(zipPath, currentProject)
+            await verifyProjectPackage(zipPath, installProject)
+            throwIfDownloadCancelled()
             log('Procesando paquete de mods...')
             setProgress(30)
             contentTransaction = beginManagedContentTransaction(gamePath)
 
             installInfo = packageExt === 'mrpack'
-                ? await installMrpack(zipPath, gamePath, currentProject)
-                : await installZip(zipPath, gamePath, currentProject)
+                ? await installMrpack(zipPath, gamePath, installProject)
+                : await installZip(zipPath, gamePath, installProject)
         }
-        currentProject.minecraft_version = installInfo.minecraftVersion
-        currentProject.loader = installInfo.loader || currentProject.loader || (currentProject.local ? '' : 'fabric')
-        currentProject.loader_version = installInfo.loaderVersion || currentProject.loader_version || currentProject.fabric_version
-        currentProject.fabric_version = currentProject.loader === 'fabric' ? currentProject.loader_version : ''
-        currentProject.loader_profile_id = ''
+        throwIfDownloadCancelled()
+        installProject.minecraft_version = installInfo.minecraftVersion
+        installProject.loader = installInfo.loader || installProject.loader || (installProject.local ? '' : 'fabric')
+        installProject.loader_version = installInfo.loaderVersion || installProject.loader_version || installProject.fabric_version
+        installProject.fabric_version = installProject.loader === 'fabric' ? installProject.loader_version : ''
+        installProject.loader_profile_id = ''
 
         if (!isEmptyLocalProject) {
             try { fs.unlinkSync(zipPath) } catch (e) {}
         }
 
-        if (!currentProject.minecraft_version) {
+        if (!installProject.minecraft_version) {
             throw new Error('No se pudo detectar la version de Minecraft del paquete.')
         }
-        if (!currentProject.loader) {
+        if (!installProject.loader) {
             throw new Error('No se pudo detectar el loader del paquete. Importalo de nuevo indicando Fabric, Forge, NeoForge o Vanilla.')
         }
-        if (!currentProject.loader_version && currentProject.loader !== 'vanilla') {
-            throw new Error(`No se pudo detectar la version del loader ${currentProject.loader}. Importalo de nuevo indicando la version del loader.`)
+        if (!installProject.loader_version && installProject.loader !== 'vanilla') {
+            throw new Error(`No se pudo detectar la version del loader ${installProject.loader}. Importalo de nuevo indicando la version del loader.`)
         }
 
         setProgress(80)
-        const loaderInfo = await installLoader(basePath, gamePath, currentProject)
+        const loaderInfo = await installLoader(basePath, gamePath, installProject)
+        throwIfDownloadCancelled()
         if (loaderInfo?.customVersion) {
-            currentProject.loader_profile_id = loaderInfo.customVersion
+            installProject.loader_profile_id = loaderInfo.customVersion
         }
         setProgress(90)
         applyMinecraftDefaultSettings(gamePath)
+        throwIfDownloadCancelled()
 
         setProgress(100)
-        await saveInstanceManifest(currentProject)
+        await saveInstanceManifest(installProject)
         commitManagedContentTransaction(contentTransaction)
         contentTransaction = null
-        log(`Entorno de [${currentProject.name}] desplegado.`)
+        log(`Entorno de [${installProject.name}] desplegado.`)
         finishDownloadActivity('Instalacion completada')
-        sendToRenderer('access-granted', { project: currentProject, ...getInstanceState(currentProject) })
+        sendToRenderer('access-granted', { project: installProject, ...getInstanceState(installProject) })
     } catch (err) {
         if (contentTransaction) rollbackManagedContentTransaction(contentTransaction)
+        if (installZipPath) {
+            try { fs.unlinkSync(installZipPath) } catch (error) {}
+        }
+        const cancelled = currentDownloadCancelled || err?.code === 'DOWNLOAD_CANCELLED'
+        if (cancelled && !installationWasPresent && installBasePath) {
+            const cleanup = await deleteDirectorySafely(installBasePath)
+            log(cleanup.ok ? 'La instalación nueva cancelada fue eliminada por completo.' : `No se pudo limpiar por completo la instalación cancelada: ${cleanup.message}`)
+        }
         setProgress(0)
-        sendDownloadActivity({ phase: 'Error', percent: 0, cancellable: false })
-        log(`Error de instalacion: ${err.message}`)
+        sendDownloadActivity({ phase: cancelled ? 'Cancelada y limpiada' : 'Error', percent: 0, cancellable: false })
+        log(cancelled ? 'Descarga e instalación canceladas; los cambios parciales fueron revertidos.' : `Error de instalacion: ${err.message}`)
+        if (!installAccessConfirmed && (installProject?.id || currentProject?.id)) sendToRenderer('access-denied', { serverId: installProject?.id || currentProject?.id, code: err.code || 'install_blocked', message: summarizeError(err) })
     } finally {
         installInProgress = false
         activeDownloadStream = null
         currentDownloadPaused = false
+        const finalPhase = currentDownloadCancelled ? 'Cancelada y limpiada' : activeDownloadState?.phase
+        currentDownloadCancelled = false
+        sendDownloadActivity({ phase: finalPhase, paused: false, cancellable: false })
         sendToRenderer('install-state', false)
     }
 })
@@ -4698,7 +4792,7 @@ ipcMain.on('launch-game', async () => {
         return
     }
 
-    const launchProject = { ...currentProject }
+    let launchProject = { ...(getLatestCatalogProject(currentProject) || currentProject) }
     if (!launchProject.loader) launchProject.loader = launchProject.fabric_version ? 'fabric' : 'vanilla'
     if (launchProject.loader !== 'vanilla' && !launchProject.loader_version && launchProject.fabric_version) launchProject.loader_version = launchProject.fabric_version
     if (launchProject.loader !== 'vanilla' && !launchProject.loader_version) return rejectLaunch(`No se puede iniciar: falta loader_version para ${launchProject.loader}.`)
@@ -4713,12 +4807,16 @@ ipcMain.on('launch-game', async () => {
         return
     }
 
+    let launchAccessConfirmed = false
     const operation = launchOperation.run(async () => {
-        const launcher = new Client()
         const startedAt = Date.now()
         sendToRenderer('launch-state', { preparing: true, running: false, projectId: launchProject.id, message: 'Preparando Minecraft y descargando assets' })
         log(`Preparación de Minecraft iniciada para [${launchProject.name}].`)
         try {
+            launchProject = { ...await requireFreshProjectAccess(launchProject, 'launch') }
+            launchAccessConfirmed = true
+            currentProject = launchProject
+            const launcher = new Client()
             const javaInfo = await resolveJavaPath(launchProject, 8, 35)
             launchProject._resolved_java_path = javaInfo.path
             log(`Usando Java ${javaInfo.major} para Minecraft ${launchProject.minecraft_version}${javaInfo.managed ? ' (portable)' : ''}.`)
@@ -4785,6 +4883,7 @@ ipcMain.on('launch-game', async () => {
     } catch (err) {
         const message = err?.message || formatMicrosoftError(err)
         log(`No se pudo preparar el inicio de Minecraft: ${message}`)
+        if (!launchAccessConfirmed) sendToRenderer('access-denied', { serverId: launchProject.id, code: err.code || 'launch_blocked', message: summarizeError(message) })
         sendToRenderer('launch-state', { preparing: false, running: false, projectId: launchProject.id, message: `No se pudo iniciar: ${summarizeError(message)}`, error: true })
         sendToRenderer('game-state', false)
     }

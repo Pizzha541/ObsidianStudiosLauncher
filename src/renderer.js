@@ -3169,7 +3169,9 @@ window.closeDownloadCenter = function() {
 window.pauseDownloadCenter = function() { ipcRenderer.send('pause-current-download') }
 window.resumeDownloadCenter = function() { ipcRenderer.send('resume-current-download') }
 window.cancelDownloadCenter = function() {
-    const message = currentLanguage === 'en' ? 'Cancel the active download?' : 'Cancelar la descarga activa?'
+    const message = currentLanguage === 'en'
+        ? 'Cancel this download? Partial installation files will be removed and an existing installation will be restored.'
+        : '¿Cancelar esta descarga? Se eliminarán los archivos instalados parcialmente y se restaurará la instalación anterior si existía.'
     if (!lastDownloadState?.cancellable || !window.confirm(message)) return
     ipcRenderer.send('cancel-current-download')
 }
@@ -3581,8 +3583,22 @@ ipcRenderer.on('content-status', (event, status = {}) => {
     renderServiceStatus()
 })
 ipcRenderer.on('all-servers-info', (event, servers) => {
+    const previousSelection = selectedProject
     currentServers = Array.isArray(servers) ? servers : []
-    if (currentServers.length && !selectedProject) { const initialProject = currentServers.find((server) => server.featured) || currentServers[0]; targetServerId = initialProject.id; renderProjectPreview(initialProject) }
+    if (previousSelection?.id) {
+        const latestProject = currentServers.find((server) => String(server.id) === String(previousSelection.id))
+        if (latestProject) {
+            const accessChanged = ['access_type', 'requires_code', 'discord_guild_id', 'discord_role_id', 'project_version']
+                .some((key) => String(previousSelection[key] ?? '') !== String(latestProject[key] ?? ''))
+            targetServerId = latestProject.id
+            renderProjectPreview(latestProject)
+            if (accessChanged && !latestProject.orphaned && !latestProject.maintenance) requestProjectAccess(latestProject.id, '', true)
+        }
+    } else if (currentServers.length) {
+        const initialProject = currentServers.find((server) => server.featured) || currentServers[0]
+        targetServerId = initialProject.id
+        renderProjectPreview(initialProject)
+    }
     renderServerCards()
     renderMinecraftConfigSourceOptions()
     renderServiceStatus()

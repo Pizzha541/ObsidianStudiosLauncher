@@ -1,6 +1,13 @@
 # Changelog
 
-## 1.1.06 (internamente 1.1.6) - sin publicar
+## 1.1.07 (internamente 1.1.7) - 2026-12-19
+
+- Los accesos por rol se vuelven a comprobar antes de instalar, actualizar o jugar; cambiar el rol, servidor o versión invalida permisos anteriores.
+- Cancelación completa de descargas e instalaciones, con limpieza de archivos parciales y restauración de la instalación anterior durante una actualización.
+- Las diferencias entre el tamaño informativo del catálogo y el archivo descargado ya no bloquean la instalación; SHA-256 continúa validando su integridad.
+- La selección visible se actualiza y vuelve a comprobar automáticamente cuando cambia la política de acceso del catálogo.
+
+## 1.1.06 (internamente 1.1.6) - 2026-12-19
 
 - Bloqueo real de lanzamientos duplicados mientras Java, loaders y assets se preparan.
 - Eliminación asíncrona de instancias con reintentos, errores controlados y protección cuando Minecraft está ocupado.
